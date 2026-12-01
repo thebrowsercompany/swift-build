@@ -1208,12 +1208,6 @@ jobs:
           name: Windows-${{ needs.context.outputs.build_arch }}-bootstrap-sqlite-${{ needs.context.outputs.swift_toolchain_sqlite_version }}
           path: ${{ github.workspace }}/BinaryCache/Library/bootstrap-sqlite-${{ needs.context.outputs.swift_toolchain_sqlite_version }}/usr
 
-      - name: Setup SDK context
-        id: setup-context
-        run: |
-          $sdkRoot = cygpath -m ${env:SDKROOT}
-          Write-Output "sdkroot=${sdkRoot}" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-
       # build.ps1: Build-EarlySwiftDriver
       - name: Configure early swift-driver
         uses: ./SourceCache/ci-build/.github/actions/configure-cmake-project
@@ -1227,7 +1221,7 @@ jobs:
           arch: ${{ needs.context.outputs.build_arch }}
           src-dir: ${{ github.workspace }}/SourceCache/swift-driver
           bin-dir: ${{ github.workspace }}/BinaryCache/swift-driver
-          swift-sdk-path: ${{ steps.setup-context.outputs.sdkroot }}
+          swift-sdk-path: ${{ env.SDKROOT }}
           c-compiler: 'Pinned.C'
           cxx-compiler: 'Pinned.CXX'
           swift-compiler: 'Pinned.Swift'
@@ -1365,7 +1359,6 @@ jobs:
         id: setup-context
         run: |
           $PinnedTools = cygpath -m (Split-Path (Get-Command swiftc -ErrorAction Stop).Source)
-          $SDKRoot = cygpath -m ${env:SDKROOT}
 
           $RamBytes = (Get-CimInstance -ClassName Win32_ComputerSystem).TotalPhysicalMemory
           $RamGB = [math]::Round($RamBytes / 1GB)
@@ -1377,7 +1370,6 @@ jobs:
 
           $Context = @"
           pinned-tools=${PinnedTools}
-          sdkroot=${SDKRoot}
           link-jobs=${LinkJobs}
           "@
           Write-Output $Context | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
@@ -1395,7 +1387,7 @@ jobs:
           src-dir: ${{ github.workspace }}/SourceCache/llvm-project/llvm
           bin-dir: ${{ github.workspace }}/BinaryCache/stage1/build
           install-dir: ${{ github.workspace }}/BinaryCache/stage1/Library/Developer/Toolchains/${{ needs.context.outputs.swift_version }}+Asserts/usr
-          swift-sdk-path: ${{ steps.setup-context.outputs.sdkroot }}
+          swift-sdk-path: ${{ env.SDKROOT }}
           use-msvc-host-toolchain: ${{ inputs.use_host_toolchain }}
           use-asm-masm: ${{ inputs.use_host_toolchain }}
           c-compiler: 'Host.C'
@@ -1438,7 +1430,7 @@ jobs:
               'SWIFT_ENABLE_SYNCHRONIZATION' = "YES";
               'SWIFT_ENABLE_VOLATILE' = "YES";
               'SWIFT_PATH_TO_STRING_PROCESSING_SOURCE' = "${{ github.workspace }}/SourceCache/swift-experimental-string-processing";
-              'SWIFT_PATH_TO_SWIFT_SDK' = "${{ steps.setup-context.outputs.sdkroot }}";
+              'SWIFT_PATH_TO_SWIFT_SDK' = "${{ env.SDKROOT }}";
               'SWIFT_PATH_TO_SWIFT_SYNTAX_SOURCE' = "${{ github.workspace }}/SourceCache/swift-syntax";
               'SWIFT_STDLIB_ASSERTIONS' = "NO";
               'SWIFTSYNTAX_ENABLE_ASSERTIONS' = "NO";
@@ -1552,12 +1544,6 @@ jobs:
           path: ${{ github.workspace }}/SourceCache/swift-testing
           show-progress: false
 
-      - name: Setup SDK context
-        id: setup-context
-        run: |
-          $SDKRoot = cygpath -m ${env:SDKROOT}
-          Write-Output "sdkroot=${SDKRoot}" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-
       - name: Relocate SwiftSyntax
         run: |
           $Module = "${{ github.workspace }}/BinaryCache/stage1/swift-syntax/cmake/modules/SwiftSyntaxConfig.cmake"
@@ -1577,7 +1563,7 @@ jobs:
           src-dir: ${{ github.workspace }}/SourceCache/swift-foundation/Sources/FoundationMacros
           bin-dir: ${{ github.workspace }}/BinaryCache/bootstrap/swift-foundation-macros
           install-dir: ${{ github.workspace }}/BuildRoot/bootstrap/Library/Developer/Toolchains/${{ needs.context.outputs.swift_version }}+Asserts/usr
-          swift-sdk-path: ${{ steps.setup-context.outputs.sdkroot }}
+          swift-sdk-path: ${{ env.SDKROOT }}
           swift-compiler: 'Pinned.Swift'
           cmake-defines: |
             @{
@@ -1600,7 +1586,7 @@ jobs:
           src-dir: ${{ github.workspace }}/SourceCache/swift-testing/Sources/TestingMacros
           bin-dir: ${{ github.workspace }}/BinaryCache/bootstrap/swift-testing-macros
           install-dir: ${{ github.workspace }}/BuildRoot/bootstrap/Library/Developer/Toolchains/${{ needs.context.outputs.swift_version }}+Asserts/usr
-          swift-sdk-path: ${{ steps.setup-context.outputs.sdkroot }}
+          swift-sdk-path: ${{ env.SDKROOT }}
           swift-compiler: 'Pinned.Swift'
           cmake-defines: |
             @{
@@ -6818,7 +6804,6 @@ jobs:
           $PythonMajor = ([System.Version]$PythonVersion).Major
           $PythonMinor = ([System.Version]$PythonVersion).Minor
           $CLANG_LOCATION = cygpath -m $(Split-Path (Get-Command swiftc).Source)
-          $SDKROOT = cygpath -m "${{ github.workspace }}/BinaryCache/SDK/Library/Developer/Platforms/Windows.platform/Developer/SDKs/Windows.sdk"
           $LIBPYTHON_PATH = "${env:PYTHON_LOCATION}/tools/libs/python${PythonMajor}${PythonMinor}.lib"
           $PYTHON_INCLUDE_DIR = "${env:PYTHON_LOCATION}/tools/include"
           $PYTHON_BINARY="python.exe"
@@ -6841,7 +6826,6 @@ jobs:
           python-include-dir=${PYTHON_INCLUDE_DIR}
           python-binary=${PYTHON_BINARY}
           python-executable=${PYTHON_EXECUTABLE}
-          sdkroot=${SDKROOT}
           link-jobs=${LinkJobs}
           "@
           Write-Output $Context | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
@@ -6909,12 +6893,12 @@ jobs:
               'SWIFT_ENABLE_BACKTRACING' = "YES";
               'SWIFT_ENABLE_SYNCHRONIZATION' = "YES";
               'SWIFT_ENABLE_VOLATILE' = "YES";
-              'SWIFT_HOST_SDKROOT' = "${{ steps.setup-context.outputs.sdkroot }}";
+              'SWIFT_HOST_SDKROOT' = "${{ github.workspace }}/BinaryCache/SDK/Library/Developer/Platforms/Windows.platform/Developer/SDKs/Windows.sdk";
               'SWIFT_PATH_TO_LIBDISPATCH_SOURCE' = "${{ github.workspace }}/SourceCache/swift-corelibs-libdispatch";
               'SWIFT_PATH_TO_STRING_PROCESSING_SOURCE' = "${{ github.workspace }}/SourceCache/swift-experimental-string-processing";
               'SWIFT_PATH_TO_SARIF_SOURCE' = "${{ github.workspace }}/SourceCache/swift-toolchain-sarif";
               'SWIFT_PATH_TO_SWIFT_COLLECTIONS_SOURCE' = "${{ github.workspace }}/SourceCache/swift-collections";
-              'SWIFT_PATH_TO_SWIFT_SDK' = "${{ steps.setup-context.outputs.sdkroot }}";
+              'SWIFT_PATH_TO_SWIFT_SDK' = "${{ github.workspace }}/BinaryCache/SDK/Library/Developer/Platforms/Windows.platform/Developer/SDKs/Windows.sdk";
               'SWIFT_PATH_TO_SWIFT_SYNTAX_SOURCE' = "${{ github.workspace }}/SourceCache/swift-syntax";
               'SWIFT_STDLIB_ASSERTIONS' = "NO";
               'SWIFTSYNTAX_ENABLE_ASSERTIONS' = "NO";
