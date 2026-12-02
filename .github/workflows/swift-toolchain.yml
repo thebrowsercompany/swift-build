@@ -274,12 +274,12 @@ jobs:
       ANDROID_API_LEVEL: ${{ steps.context.outputs.ANDROID_API_LEVEL }}
       ANDROID_CLANG_VERSION: ${{ steps.context.outputs.ANDROID_CLANG_VERSION }}
       ANDROID_NDK_VERSION: ${{ steps.context.outputs.ANDROID_NDK_VERSION }}
-      debug_info: ${{ steps.context.outputs.debug_info }}
+      debug_info: ${{ github.event_name == 'schedule' || inputs.debug_info }}
       # The SDK sub-workflows read `create_release` as `release` from the
       # context blob.
       release: ${{ inputs.create_release }}
-      signed: ${{ steps.context.outputs.signed }}
-      swift_version: ${{ steps.context.outputs.swift_version }}
+      signed: ${{ github.event_name == 'schedule' || inputs.signed }}
+      swift_version: ${{ inputs.swift_version || '0.0.0' }}
       swift_tag: ${{ steps.context.outputs.swift_tag }}
       build_arch: ${{ inputs.windows_build_arch == 'arm64' && 'arm64' || 'amd64' }}
       build_cpu: ${{ inputs.windows_build_arch == 'arm64' && 'aarch64' || 'x86_64' }}
@@ -287,6 +287,7 @@ jobs:
       default_build_runner: ${{ steps.context.outputs.default_build_runner }}
       compilers_build_runner: ${{ steps.context.outputs.compilers_build_runner }}
       python_version: ${{ steps.context.outputs.python_version }}
+      python_lib_name: ${{ steps.context.outputs.python_lib_name }}
       python_download_locations: ${{ steps.context.outputs.python_download_locations }}
     steps:
       - id: context
@@ -296,8 +297,6 @@ jobs:
           INPUT_SWIFT_VERSION: ${{ inputs.swift_version || '0.0.0' }}
           INPUT_REPO_URL: ${{ inputs.repo_url }}
           INPUT_SWIFT_TAG: ${{ inputs.swift_tag }}
-          INPUT_DEBUG_INFO: ${{ inputs.debug_info }}
-          INPUT_SIGNED: ${{ inputs.signed }}
           INPUT_WINDOWS_X64_DEFAULT_RUNNER: ${{ inputs.windows_x64_default_runner }}
           INPUT_WINDOWS_X64_COMPILERS_RUNNER: ${{ inputs.windows_x64_compilers_runner }}
           INPUT_WINDOWS_ARM64_DEFAULT_RUNNER: ${{ inputs.windows_arm64_default_runner }}
@@ -438,21 +437,6 @@ jobs:
             echo brotli_version=1.2.0
           } >> "${GITHUB_OUTPUT}"
 
-          # FIXME(z2oh): Remove /D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR when GitHub runner image updates to 20240610.1.
-          #  see: https://github.com/actions/runner-images/issues/10004
-          if [[ "${{ github.event_name }}" == "schedule" || "${INPUT_DEBUG_INFO}" == "true" ]]; then
-            echo debug_info=true >> "${GITHUB_OUTPUT}"
-          else
-            echo debug_info=false >> "${GITHUB_OUTPUT}"
-          fi
-
-          if [[ "${{ github.event_name }}" == "schedule" || "${INPUT_SIGNED}" == "true" ]]; then
-            echo signed=true >> "${GITHUB_OUTPUT}"
-          else
-            echo signed=false >> "${GITHUB_OUTPUT}"
-          fi
-
-          echo "swift_version=${INPUT_SWIFT_VERSION}" | tee -a "${GITHUB_OUTPUT}"
           if [[ -n "${INPUT_SWIFT_TAG}" ]] ; then
             echo "swift_tag=${INPUT_SWIFT_TAG}" | tee -a "${GITHUB_OUTPUT}"
           else
@@ -485,6 +469,7 @@ jobs:
 
             # Set Python version used in the build
             echo python_version=3.10.1
+            echo python_lib_name=python310.lib
 
             # Set Python download locations
             echo "python_download_locations=$(jq -c '.' <<< "${PYTHON_DOWNLOAD_LOCATIONS}")"
@@ -2045,12 +2030,7 @@ jobs:
 
       - name: Setup context
         id: setup-context
-        env:
-          INPUT_PYTHON_VERSION: ${{ needs.context.outputs.python_version }}
         run: |
-          $PythonVersion = [System.Version]$env:INPUT_PYTHON_VERSION
-          $PythonRoot = "${env:PYTHON_LOCATION}/tools"
-
           $RamBytes = (Get-CimInstance -ClassName Win32_ComputerSystem).TotalPhysicalMemory
           $RamGB = [math]::Round($RamBytes / 1GB)
           $LinkJobs = if ("${{ fromJSON(needs.context.outputs.debug_info) }}" -eq "true") {
@@ -2059,13 +2039,7 @@ jobs:
             [math]::Max(2, [math]::Floor($RamGB / 24))
           }
 
-          $Context = @"
-          python-root=${PythonRoot}
-          python-include-dir=${PythonRoot}/include
-          libpython-path=${PythonRoot}/libs/python$($PythonVersion.Major)$($PythonVersion.Minor).lib
-          link-jobs=${LinkJobs}
-          "@
-          Write-Output $Context | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          Write-Output "link-jobs=${LinkJobs}" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
       # build.ps1: Build-Compilers
       - name: Configure Stage2 Compiler
@@ -2114,9 +2088,9 @@ jobs:
               'LLVM_TABLEGEN' = "${{ github.workspace }}/BinaryCache/BuildTools/bin/llvm-tblgen.exe";
               'LLVM_USE_HOST_TOOLS' = "NO";
               'Python3_EXECUTABLE' = "${{ steps.python.outputs.python-path }}";
-              'Python3_INCLUDE_DIR' = "${{ steps.setup-context.outputs.python-include-dir }}";
-              'Python3_LIBRARY' = "${{ steps.setup-context.outputs.libpython-path }}";
-              'Python3_ROOT_DIR' = "${{ steps.setup-context.outputs.python-root }}";
+              'Python3_INCLUDE_DIR' = "${{ env.PYTHON_LOCATION }}/tools/include";
+              'Python3_LIBRARY' = "${{ env.PYTHON_LOCATION }}/tools/libs/${{ needs.context.outputs.python_lib_name }}";
+              'Python3_ROOT_DIR' = "${{ env.PYTHON_LOCATION }}/tools";
               'Python3_VERSION' = "${{ needs.context.outputs.python_version }}";
               'SWIFT_TOOLCHAIN_VERSION' = "${{ needs.context.outputs.swift_version }} ${{ needs.context.outputs.swift_tag }}";
               'SWIFT_BUILD_SARIF' = "NO";
@@ -3466,8 +3440,7 @@ jobs:
       - name: Build sourcekit-lsp
         run: cmake --build ${{ github.workspace }}/BinaryCache/sourcekit-lsp
 
-      # build.ps1: built with SPM as part of swift-docc.
-      # These is no CI for DocC in swift.org, which is why it is not built with CMake in build.ps1.
+      # build.ps1: Build-SymbolKit
       - name: Configure swift-docc-symbolkit
         uses: ./SourceCache/ci-build/.github/actions/configure-cmake-project
         with:
@@ -3492,8 +3465,7 @@ jobs:
       - name: Build swift-docc-symbolkit
         run: cmake --build ${{ github.workspace }}/BinaryCache/swift-docc-symbolkit
 
-      # build.ps1: built with SPM.
-      # These is no CI for DocC in swift.org, which is why it is not built with CMake in build.ps1.
+      # build.ps1: Build-DocC
       - name: Configure swift-docc
         uses: ./SourceCache/ci-build/.github/actions/configure-cmake-project
         with:
@@ -6801,23 +6773,11 @@ jobs:
 
       - name: Setup context
         id: setup-context
-        env:
-          INPUT_PYTHON_VERSION: ${{ needs.context.outputs.python_version }}
         run: |
-          $PythonVersion = $env:INPUT_PYTHON_VERSION
-          $PythonMajor = ([System.Version]$PythonVersion).Major
-          $PythonMinor = ([System.Version]$PythonVersion).Minor
           $CLANG_LOCATION = cygpath -m $(Split-Path (Get-Command swiftc).Source)
-          $LIBPYTHON_PATH = "${env:PYTHON_LOCATION}/tools/libs/python${PythonMajor}${PythonMinor}.lib"
-          $PYTHON_INCLUDE_DIR = "${env:PYTHON_LOCATION}/tools/include"
-          $PYTHON_BINARY="python.exe"
 
           # Compute the number of parallel jobs to use for the build.
-          $RamBytes = if ($IsWindows) {
-            (Get-CimInstance -ClassName Win32_ComputerSystem).TotalPhysicalMemory
-          } else {
-              throw "Unsupported OS"
-          }
+          $RamBytes = (Get-CimInstance -ClassName Win32_ComputerSystem).TotalPhysicalMemory
           $RamGB = [math]::Round($RamBytes / 1GB)
 
           # Consider 24 GB per link job, to a minimum of 2 jobs.
@@ -6826,10 +6786,6 @@ jobs:
           # Output the context for the configure task.
           $Context = @"
           clang-location=${CLANG_LOCATION}
-          libpython-path=${LIBPYTHON_PATH}
-          python-include-dir=${PYTHON_INCLUDE_DIR}
-          python-binary=${PYTHON_BINARY}
-          python-executable=${PYTHON_EXECUTABLE}
           link-jobs=${LinkJobs}
           "@
           Write-Output $Context | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
@@ -6865,10 +6821,10 @@ jobs:
               'CMAKE_STATIC_LIBRARY_PREFIX_Swift' = "lib";
               'LibXml2_DIR' = "${{ github.workspace }}/BinaryCache/Library/libxml2-${{ needs.context.outputs.libxml2_version }}/usr/lib/cmake/libxml2-${{ needs.context.outputs.libxml2_version }}";
               'LLDB_LIBXML2_VERSION' = "${{ needs.context.outputs.libxml2_version }}";
-              'LLDB_PYTHON_EXE_RELATIVE_PATH' = "${{ steps.setup-context.outputs.python-binary }}";
+              'LLDB_PYTHON_EXE_RELATIVE_PATH' = "python.exe";
               'LLDB_PYTHON_EXT_SUFFIX' = ".pyd";
               'LLDB_PYTHON_RELATIVE_PATH' = "lib/site-packages";
-              'LLDB_PYTHON_DLL_RELATIVE_PATH' = "../../../../Python-$PythonVersion/usr/bin";
+              'LLDB_PYTHON_DLL_RELATIVE_PATH' = "../../../../Python-${{ needs.context.outputs.python_version }}/usr/bin";
               'LLDB_TABLEGEN' = "${{ github.workspace }}/BinaryCache/0/bin/lldb-tblgen.exe";
               'LLVM_CONFIG_PATH' = "${{ github.workspace }}/BinaryCache/0/bin/llvm-config.exe";
               'LLVM_ENABLE_ASSERTIONS' = "YES";
@@ -6879,9 +6835,10 @@ jobs:
               'LLVM_TABLEGEN' = "${{ github.workspace }}/BinaryCache/0/bin/llvm-tblgen.exe";
               'LLVM_USE_HOST_TOOLS' = "NO";
               'Python3_EXECUTABLE' = "${{ steps.python.outputs.python-path }}";
-              'Python3_INCLUDE_DIR' = "${{ steps.setup-context.outputs.python-include-dir }}";
-              'Python3_LIBRARY' = "${{ steps.setup-context.outputs.libpython-path }}";
-              'Python3_ROOT_DIR' = $env:pythonLocation;
+              'Python3_INCLUDE_DIR' = "${{ env.PYTHON_LOCATION }}/tools/include";
+              'Python3_LIBRARY' = "${{ env.PYTHON_LOCATION }}/tools/libs/${{ needs.context.outputs.python_lib_name }}";
+              'Python3_ROOT_DIR' = "${{ env.PYTHON_LOCATION }}/tools";
+              'Python3_VERSION' = "${{ needs.context.outputs.python_version }}";
               'SWIFT_TOOLCHAIN_VERSION' = "${{ needs.context.outputs.swift_version}} ${{ needs.context.outputs.swift_tag }}";
               'SWIFT_BUILD_SARIF' = "NO";
               'SWIFT_BUILD_SWIFT_SYNTAX' = "YES";
