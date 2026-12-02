@@ -272,12 +272,12 @@ jobs:
       ANDROID_API_LEVEL: ${{ steps.context.outputs.ANDROID_API_LEVEL }}
       ANDROID_CLANG_VERSION: ${{ steps.context.outputs.ANDROID_CLANG_VERSION }}
       ANDROID_NDK_VERSION: ${{ steps.context.outputs.ANDROID_NDK_VERSION }}
-      debug_info: ${{ steps.context.outputs.debug_info }}
+      debug_info: ${{ github.event_name == 'schedule' || inputs.debug_info }}
       # The SDK sub-workflows read `create_release` as `release` from the
       # context blob.
       release: ${{ inputs.create_release }}
-      signed: ${{ steps.context.outputs.signed }}
-      swift_version: ${{ steps.context.outputs.swift_version }}
+      signed: ${{ github.event_name == 'schedule' || inputs.signed }}
+      swift_version: ${{ inputs.swift_version || '0.0.0' }}
       swift_tag: ${{ steps.context.outputs.swift_tag }}
       build_arch: ${{ inputs.windows_build_arch == 'arm64' && 'arm64' || 'amd64' }}
       build_cpu: ${{ inputs.windows_build_arch == 'arm64' && 'aarch64' || 'x86_64' }}
@@ -295,8 +295,6 @@ jobs:
           INPUT_SWIFT_VERSION: ${{ inputs.swift_version || '0.0.0' }}
           INPUT_REPO_URL: ${{ inputs.repo_url }}
           INPUT_SWIFT_TAG: ${{ inputs.swift_tag }}
-          INPUT_DEBUG_INFO: ${{ inputs.debug_info }}
-          INPUT_SIGNED: ${{ inputs.signed }}
           INPUT_WINDOWS_X64_DEFAULT_RUNNER: ${{ inputs.windows_x64_default_runner }}
           INPUT_WINDOWS_X64_COMPILERS_RUNNER: ${{ inputs.windows_x64_compilers_runner }}
           INPUT_WINDOWS_ARM64_DEFAULT_RUNNER: ${{ inputs.windows_arm64_default_runner }}
@@ -437,21 +435,6 @@ jobs:
             echo brotli_version=1.2.0
           } >> "${GITHUB_OUTPUT}"
 
-          # FIXME(z2oh): Remove /D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR when GitHub runner image updates to 20240610.1.
-          #  see: https://github.com/actions/runner-images/issues/10004
-          if [[ "${{ github.event_name }}" == "schedule" || "${INPUT_DEBUG_INFO}" == "true" ]]; then
-            echo debug_info=true >> "${GITHUB_OUTPUT}"
-          else
-            echo debug_info=false >> "${GITHUB_OUTPUT}"
-          fi
-
-          if [[ "${{ github.event_name }}" == "schedule" || "${INPUT_SIGNED}" == "true" ]]; then
-            echo signed=true >> "${GITHUB_OUTPUT}"
-          else
-            echo signed=false >> "${GITHUB_OUTPUT}"
-          fi
-
-          echo "swift_version=${INPUT_SWIFT_VERSION}" | tee -a "${GITHUB_OUTPUT}"
           if [[ -n "${INPUT_SWIFT_TAG}" ]] ; then
             echo "swift_tag=${INPUT_SWIFT_TAG}" | tee -a "${GITHUB_OUTPUT}"
           else
