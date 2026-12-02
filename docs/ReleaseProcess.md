@@ -27,21 +27,23 @@ git checkout -b release/X.Y
 ### 2. Update `default.xml`
 
 The `repo` tool manifest is specified in the `default.xml` file. Branches should follow the
-release conventions instead of main.
+release conventions instead of main. Note that the Swift repositories name their release branches
+`release/X.Y.x` (`swift/release/X.Y.x` for llvm-project), whereas the branch of this repository is
+`release/X.Y`.
 
 Edit `default.xml` and update the following:
 
 1. **Default revision** - the primary branch for most repos:
    ```xml
-   <default revision="release/X.Y" sync-c="true" sync-tags="false" />
+   <default revision="release/X.Y.x" sync-c="true" sync-tags="false" />
    ```
-   Change from `main` to `release/X.Y`.
+   Change from `main` to `release/X.Y.x`.
 
 2. **LLVM Project revision** - uses a different convention:
    ```xml
-   <project remote="github" name="swiftlang/llvm-project" path="llvm-project" revision="swift/release/X.Y" />
+   <project remote="github" name="swiftlang/llvm-project" path="llvm-project" revision="swift/release/X.Y.x" />
    ```
-   Change from the current stable branch (e.g., `stable/21.x`) to `swift/release/X.Y`.
+   Change from the current stable branch (e.g., `stable/21.x`) to `swift/release/X.Y.x`.
 
 3. **Review other projects** - Most will use the default revision or explicit tags, but verify
    any that might need release-specific branches. You can look at the `default.xml` file in the
@@ -72,18 +74,18 @@ In the context job's script section where `INPUT_SWIFT_TAG` is set,
 update the repositories that don't have tags to point to the release branch instead of main:
 
 ```bash
-swift_build_revision=refs/heads/release/X.Y
-swift_format_revision=refs/heads/release/X.Y
-swift_foundation_revision=refs/heads/release/X.Y
-swift_foundation_icu_revision=refs/heads/release/X.Y
-swift_installer_scripts_revision=refs/heads/release/X.Y
-swift_lmdb_revision=refs/heads/release/X.Y
-swift_testing_revision=refs/heads/release/X.Y
-swift_toolchain_sarif_revision=refs/heads/release/X.Y
-swift_tools_protocols_revision=refs/heads/release/X.Y
+swift_build_revision=refs/heads/release/X.Y.x
+swift_format_revision=refs/heads/release/X.Y.x
+swift_foundation_revision=refs/heads/release/X.Y.x
+swift_foundation_icu_revision=refs/heads/release/X.Y.x
+swift_installer_scripts_revision=refs/heads/release/X.Y.x
+swift_lmdb_revision=refs/heads/release/X.Y.x
+swift_testing_revision=refs/heads/release/X.Y.x
+swift_toolchain_sarif_revision=refs/heads/release/X.Y.x
+swift_tools_protocols_revision=refs/heads/release/X.Y.x
 ```
 
-Change all instances from `refs/heads/main` to `refs/heads/release/X.Y`.
+Change all instances from `refs/heads/main` to `refs/heads/release/X.Y.x`.
 
 The other revisions in that list are pinned to the same versions as `default.xml`. Whenever a
 pin changes in `default.xml`, update it there as well.
@@ -162,7 +164,7 @@ git add default.xml .github/workflows/swift-toolchain.yml \
         .github/workflows/release-X-Y-swift-toolchain-schedule.yml
 git commit -m "Prepare release/X.Y branch
 
-- Update default.xml to use release/X.Y branches
+- Update default.xml to use release/X.Y.x branches
 - Update swift-toolchain.yml swift_version default to X.Y.0
 - Update repository revisions for untagged repos
 - Update snapshot job to target release/X.Y branch
@@ -277,10 +279,10 @@ merging:
 ## Summary Checklist
 
 **On `release/X.Y` branch:**
-- [ ] Update `default.xml` default revision to `release/X.Y`
-- [ ] Update `default.xml` llvm-project revision to `swift/release/X.Y`
+- [ ] Update `default.xml` default revision to `release/X.Y.x`
+- [ ] Update `default.xml` llvm-project revision to `swift/release/X.Y.x`
 - [ ] Update `swift-toolchain.yml` swift_version default to `X.Y.0`
-- [ ] Update `swift-toolchain.yml` untagged repo revisions to `refs/heads/release/X.Y`
+- [ ] Update `swift-toolchain.yml` untagged repo revisions to `refs/heads/release/X.Y.x`
 - [ ] Update `swift-toolchain.yml` snapshot job checkout ref to `release/X.Y`
 - [ ] Update `swift-toolchain.yml` snapshot job push target to `HEAD:release/X.Y`
 - [ ] Create `release-X-Y-swift-toolchain-schedule.yml` on the release branch
