@@ -8,7 +8,6 @@
 # files, only the inline `run:` block in YAML.
 
 Remove-Item env:\SDKROOT -ErrorAction SilentlyContinue
-$ExeSuffix = if ($IsWindows) { ".exe" } else { "" }
 
 function ConvertTo-Bool([string]$Value) {
     if ([string]::IsNullOrWhiteSpace($Value)) { return $false }
@@ -78,7 +77,7 @@ $Assemblers = @{
         AssumeFunctional = $false
     }
     Stage1 = @{
-        Executable       = [IO.Path]::Combine("${env:GITHUB_WORKSPACE}/BinaryCache/stage1/Library/Developer/Toolchains/${SwiftVersion}+Asserts/usr/bin/", "clang-cl${ExeSuffix}")
+        Executable       = [IO.Path]::Combine("${env:GITHUB_WORKSPACE}/BinaryCache/stage1/Library/Developer/Toolchains/${SwiftVersion}+Asserts/usr/bin/", "clang-cl.exe")
         DriverStyle      = [DriverStyle]::ClangCL
         Flags            = @()
         DebugFlags       = { param([string] $Format)
@@ -142,7 +141,7 @@ $Compilers = @{
 
     Stage1 = @{
         C      = @{
-            Executable       = [IO.Path]::Combine("${env:GITHUB_WORKSPACE}/BinaryCache/stage1/Library/Developer/Toolchains/${SwiftVersion}+Asserts/usr/bin/", "clang-cl${ExeSuffix}")
+            Executable       = [IO.Path]::Combine("${env:GITHUB_WORKSPACE}/BinaryCache/stage1/Library/Developer/Toolchains/${SwiftVersion}+Asserts/usr/bin/", "clang-cl.exe")
             DriverStyle      = [DriverStyle]::ClangCL
             Flags            = @("/GS-", "/Gw", "/Gy", "/Oy", "/Oi", "/Zc:inline")
             DebugFlags       = { param([string] $Format)
@@ -151,7 +150,7 @@ $Compilers = @{
             AssumeFunctional = $true
         }
         CXX    = @{
-            Executable       = [IO.Path]::Combine("${env:GITHUB_WORKSPACE}/BinaryCache/stage1/Library/Developer/Toolchains/${SwiftVersion}+Asserts/usr/bin/", "clang-cl${ExeSuffix}")
+            Executable       = [IO.Path]::Combine("${env:GITHUB_WORKSPACE}/BinaryCache/stage1/Library/Developer/Toolchains/${SwiftVersion}+Asserts/usr/bin/", "clang-cl.exe")
             DriverStyle      = [DriverStyle]::ClangCL
             Flags            = @("/GS-", "/Gw", "/Gy", "/Oy", "/Oi", "/Zc:inline", "/Zc:__cplusplus")
             DebugFlags       = { param([string] $Format)
@@ -160,7 +159,7 @@ $Compilers = @{
             AssumeFunctional = $true
         }
         GNUC   = @{
-            Executable       = [IO.Path]::Combine("${env:GITHUB_WORKSPACE}/BinaryCache/stage1/Library/Developer/Toolchains/${SwiftVersion}+Asserts/usr/bin/", "clang${ExeSuffix}")
+            Executable       = [IO.Path]::Combine("${env:GITHUB_WORKSPACE}/BinaryCache/stage1/Library/Developer/Toolchains/${SwiftVersion}+Asserts/usr/bin/", "clang.exe")
             DriverStyle      = [DriverStyle]::GNU
             Flags            = @("-fno-stack-protector", "-ffunction-sections", "-fdata-sections", "-fomit-frame-pointer", "-finline-functions")
             DebugFlags       = { param([string] $Format)
@@ -169,7 +168,7 @@ $Compilers = @{
             AssumeFunctional = $true
         }
         GNUCXX = @{
-            Executable       = [IO.Path]::Combine("${env:GITHUB_WORKSPACE}/BinaryCache/stage1/Library/Developer/Toolchains/${SwiftVersion}+Asserts/usr/bin/", "clang++${ExeSuffix}")
+            Executable       = [IO.Path]::Combine("${env:GITHUB_WORKSPACE}/BinaryCache/stage1/Library/Developer/Toolchains/${SwiftVersion}+Asserts/usr/bin/", "clang++.exe")
             DriverStyle      = [DriverStyle]::GNU
             Flags            = @("-fno-stack-protector", "-ffunction-sections", "-fdata-sections", "-fomit-frame-pointer", "-finline-functions")
             DebugFlags       = { param([string] $Format)
@@ -178,7 +177,7 @@ $Compilers = @{
             AssumeFunctional = $true
         }
         Swift  = @{
-            Executable       = [IO.Path]::Combine("${env:GITHUB_WORKSPACE}/BinaryCache/stage1/Library/Developer/Toolchains/${SwiftVersion}+Asserts/usr/bin/", "swiftc${ExeSuffix}")
+            Executable       = [IO.Path]::Combine("${env:GITHUB_WORKSPACE}/BinaryCache/stage1/Library/Developer/Toolchains/${SwiftVersion}+Asserts/usr/bin/", "swiftc.exe")
             DriverStyle      = [DriverStyle]::Swift
             Flags            = @()
             DebugFlags       = { param([string] $Format)
@@ -246,7 +245,6 @@ $CMakeArch = switch ($OS) {
             default { throw "Unsupported Android architecture: $Arch" }
         }
     }
-    "Darwin" { $Arch }
     default { throw "Unsupported OS: $OS" }
 }
 
@@ -268,7 +266,6 @@ $Triple = switch ($OS) {
             default { throw "Unsupported Android architecture: $Arch" }
         }
     }
-    'Darwin' { "${Arch}-apple-macosx15.0" }
     default { throw "Unsupported OS: $OS" }
 }
 
