@@ -1647,6 +1647,9 @@ jobs:
         run: |
           $Platform = $env:PLATFORM | ConvertFrom-Json
           $Name = $Platform.canonical_name
+          # List every architecture of the platform rather than the one being built, so that the
+          # settings are the same in all of the SDK artifacts and need no fix-up once merged.
+          $Architectures = @($Platform.archs | ForEach-Object { ($_.triple -split '-')[0] } | Sort-Object)
           $SDKSettings = @{
             CanonicalName = $Name
             DisplayName = $Platform.name
@@ -1662,7 +1665,7 @@ jobs:
               $Name = @{
                 PlatformFamilyDisplayName = $Platform.name
                 PlatformFamilyName = $Platform.name
-                Archs = @("$(("${{ matrix.triple }}" -split '-')[0])")
+                Archs = $Architectures
                 LLVMTargetVendor = $Platform.sdk_settings.llvm_target_vendor
                 LLVMTargetSys = $Platform.sdk_settings.llvm_target_sys
                 LLVMTargetTripleEnvironment = $Platform.sdk_settings.llvm_target_environment
@@ -1750,6 +1753,62 @@ jobs:
       - name: Install XCTest
         if: ${{ !matrix.static }}
         run: cmake --build ${{ github.workspace }}/BinaryCache/XCTest --target install
+
+      # The steps below complete the layout of the SDK, so that the artifacts of the different
+      # architectures can be merged into a single SDK without moving anything.
+
+      # build.ps1: ConvertTo-ThickLayout
+      - name: Nest libraries in the architecture directory
+        env:
+          PLATFORM: ${{ needs.context.outputs.platform }}
+        run: |
+          $Platform = $env:PLATFORM | ConvertFrom-Json
+          $Architecture = ("${{ matrix.triple }}" -split '-')[0]
+          foreach ($ResourceType in ("swift", "swift_static")) {
+            $Resources = "${{ env.SDK_ROOT }}/usr/lib/$ResourceType/$($Platform.canonical_name)"
+            Get-ChildItem "$Resources/*" -File -Include "*.a", "*.lib", "*.so" -ErrorAction Ignore | ForEach-Object {
+              New-Item -ItemType Directory -Path "$Resources/$Architecture" -Force | Out-Null
+              Move-Item -Force $_.FullName "$Resources/$Architecture/"
+            }
+          }
+
+      # build.ps1: Copy static dependencies
+      - name: Copy static dependencies
+        if: ${{ matrix.static }}
+        env:
+          PLATFORM: ${{ needs.context.outputs.platform }}
+        run: |
+          $Platform = $env:PLATFORM | ConvertFrom-Json
+          $Architecture = ("${{ matrix.triple }}" -split '-')[0]
+          $Resources = "${{ env.SDK_ROOT }}/usr/lib/swift_static/$($Platform.canonical_name)/$Architecture"
+          $Libraries = "${{ github.workspace }}/BuildRoot/Library"
+          foreach ($Library in @(
+            "$Libraries/brotli-${{ needs.context.outputs.brotli_version }}/usr/lib/$($Platform.libraries.brotlicommon)",
+            "$Libraries/brotli-${{ needs.context.outputs.brotli_version }}/usr/lib/$($Platform.libraries.brotlidec)",
+            "$Libraries/curl-${{ needs.context.outputs.curl_version }}/usr/lib/$($Platform.libraries.curl)",
+            "$Libraries/libxml2-${{ needs.context.outputs.libxml2_version }}/usr/lib/$($Platform.libraries.libxml2)",
+            "$Libraries/zlib-${{ needs.context.outputs.zlib_version }}/usr/lib/$($Platform.libraries.zlib)"
+          )) {
+            if (-not (Test-Path $Library -PathType Leaf)) { throw "Static dependency '$Library' does not exist." }
+            Copy-Item -Force -Path $Library -Destination $Resources
+          }
+
+      # build.ps1: Install-SDK
+      # SwiftBuild's static resource directory also needs the Android headers and shims.
+      - name: Mirror Android resources into the static resource directory
+        if: ${{ matrix.static && needs.context.outputs.os == 'Android' }}
+        run: |
+          $Architecture = ("${{ matrix.triple }}" -split '-')[0]
+          $DynamicResources = "${{ env.SDK_ROOT }}/usr/lib/swift"
+          $StaticResources = "${{ env.SDK_ROOT }}/usr/lib/swift_static"
+          New-Item -ItemType Directory -Path "$StaticResources/shims" -Force | Out-Null
+          Copy-Item -Path "$DynamicResources/shims/*" -Destination "$StaticResources/shims/" -Recurse -Force
+          foreach ($File in @("libcxxshim.h", "libcxxshim.modulemap", "libcxxstdlibshim.h")) {
+            Copy-Item -Path "$DynamicResources/android/$File" -Destination "$StaticResources/android/$File" -Force
+          }
+          foreach ($File in @("android.modulemap", "SwiftAndroidNDK.h", "SwiftBionic.h")) {
+            Copy-Item -Path "$DynamicResources/android/$Architecture/$File" -Destination "$StaticResources/android/$Architecture/$File" -Force
+          }
 
       - uses: actions/upload-artifact@v4
         with:
