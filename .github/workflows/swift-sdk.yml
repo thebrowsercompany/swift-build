@@ -1600,26 +1600,11 @@ jobs:
             }
           }
 
-      - name: Repair Dispatch VFS Overlay
-        run: |
-          $DispatchVFS = "${{ github.workspace }}/BinaryCache/Dispatch/dispatch-vfs-overlay.yaml"
-          if (Test-Path $DispatchVFS) {
-            $DispatchSrc = "${{ github.workspace }}/SourceCache/swift-corelibs-libdispatch/dispatch".Replace('\', '/')
-            $InstalledMap = "${{ env.SDK_ROOT }}/usr/include/dispatch/module.modulemap".Replace('\', '/')
-            Set-Content -Path $DispatchVFS -Encoding UTF8 -Value @(
-              '---',
-              'version: 0',
-              'case-sensitive: false',
-              'use-external-names: false',
-              'roots:',
-              "  - name: '$DispatchSrc'",
-              '    type: directory',
-              '    contents:',
-              '      - name: module.modulemap',
-              '        type: file',
-              "        external-contents: '$InstalledMap'"
-            )
-          }
+      # Note: On GHA, the Dispatch VFS overlay is not redirected to the installed module map as
+      # build.ps1 does after repairing the headers. build.ps1 repairs them before building
+      # Foundation, which receives the overlay from the Dispatch build tree and would otherwise see
+      # the `Dispatch` module map twice. Here the headers are only repaired once Foundation is
+      # built, and nothing uses the Dispatch build tree after that.
 
       # build.ps1: Write-PlatformInfoPlist
       - uses: actions/setup-python@v5

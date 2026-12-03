@@ -58,7 +58,8 @@ Edit `.github/workflows/swift-toolchain.yml`:
 #### 3.1. Update `swift_version` Default
 
 The branch that the `repo` tool uses is inferred from the Swift version given to the workflow.
-For the `workflow_call` inputs section, update:
+The `swift_version` input is declared twice, under `workflow_dispatch` and under `workflow_call`.
+Update the default of both:
 
 ```yaml
 swift_version:
@@ -67,6 +68,10 @@ swift_version:
   required: false
   type: string
 ```
+
+Update the fallback of every `inputs.swift_version || '0.0.0'` expression as well: the
+`swift_version` output and the `INPUT_SWIFT_VERSION` environment variable of the `context` job,
+and the `INPUT_SWIFT_VERSION` environment variable of the `release` job.
 
 #### 3.2. Update Repository Revisions for Untagged Repos
 
@@ -104,7 +109,7 @@ In the `snapshot` job, update the checkout reference:
 Note: The snapshot job will create a PR with the updated `stable.xml` instead of pushing
 directly to the branch.
 
-### 4. Create the Schedule Workflow on the Release Branch
+### 4. Create the Schedule Workflow on the Release Branch (downstream)
 
 Create `.github/workflows/release-X-Y-swift-toolchain-schedule.yml` on the release branch.
 Use a local reference (without `@release/X.Y`) so it can be triggered directly for testing:
@@ -116,7 +121,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-release-6_4:
+  build-release-X_Y:
     # Use local reference so this workflow can be dispatched directly from the release branch
     # for testing without any modifications. The @release/X.Y reference will be added when
     # copying to main for scheduled runs.
@@ -281,15 +286,15 @@ merging:
 **On `release/X.Y` branch:**
 - [ ] Update `default.xml` default revision to `release/X.Y.x`
 - [ ] Update `default.xml` llvm-project revision to `swift/release/X.Y.x`
-- [ ] Update `swift-toolchain.yml` swift_version default to `X.Y.0`
+- [ ] Update `swift-toolchain.yml` swift_version default and fallbacks to `X.Y.0`
 - [ ] Update `swift-toolchain.yml` untagged repo revisions to `refs/heads/release/X.Y.x`
 - [ ] Update `swift-toolchain.yml` snapshot job checkout ref to `release/X.Y`
 - [ ] Update `swift-toolchain.yml` snapshot job push target to `HEAD:release/X.Y`
-- [ ] Create `release-X-Y-swift-toolchain-schedule.yml` on the release branch
+- [ ] Create `release-X-Y-swift-toolchain-schedule.yml` on the downstream release branch
 - [ ] Update runner labels to match your infrastructure
 - [ ] Commit and push release branch
 
-**On `main` branch:**
+**On downstream `main` branch:**
 - [ ] Copy `release-X-Y-swift-toolchain-schedule.yml` from release branch to feature branch
 - [ ] Modify the workflow to use `@release/X.Y` and add schedule trigger
 - [ ] Push feature branch and create PR with schedule workflow changes
