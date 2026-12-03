@@ -677,7 +677,29 @@ jobs:
         if: inputs.build_android
 
       - name: Install Flex and Bison Tools
-        run: choco install winflexbison3
+        run: |
+          $MaxAttempts = 3
+          for ($Attempt = 1; $Attempt -le $MaxAttempts; $Attempt++) {
+            try {
+              choco install winflexbison3
+              if ($LASTEXITCODE -ne 0) {
+                throw "Chocolatey exited with code $LASTEXITCODE."
+              }
+              foreach ($Tool in @('win_bison', 'win_flex')) {
+                & $Tool --version
+                if ($LASTEXITCODE -ne 0) {
+                  throw "$Tool exited with code $LASTEXITCODE."
+                }
+              }
+              exit 0
+            } catch {
+              if ($Attempt -eq $MaxAttempts) {
+                throw
+              }
+              Write-Warning "Flex and Bison installation failed (attempt $Attempt of $MaxAttempts): $_"
+              Start-Sleep -Seconds (10 * $Attempt)
+            }
+          }
         if: inputs.build_android
 
       # build.ps1: Build-RegsGen2
@@ -792,7 +814,29 @@ jobs:
 
       - name: Install Flex and Bison Tools
         if: inputs.build_android
-        run: choco install winflexbison3
+        run: |
+          $MaxAttempts = 3
+          for ($Attempt = 1; $Attempt -le $MaxAttempts; $Attempt++) {
+            try {
+              choco install winflexbison3
+              if ($LASTEXITCODE -ne 0) {
+                throw "Chocolatey exited with code $LASTEXITCODE."
+              }
+              foreach ($Tool in @('win_bison', 'win_flex')) {
+                & $Tool --version
+                if ($LASTEXITCODE -ne 0) {
+                  throw "$Tool exited with code $LASTEXITCODE."
+                }
+              }
+              exit 0
+            } catch {
+              if ($Attempt -eq $MaxAttempts) {
+                throw
+              }
+              Write-Warning "Flex and Bison installation failed (attempt $Attempt of $MaxAttempts): $_"
+              Start-Sleep -Seconds (10 * $Attempt)
+            }
+          }
 
       - uses: actions/download-artifact@v4
         if: inputs.build_android
@@ -7767,6 +7811,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4.2.2
         with:
+          ref: ${{ inputs.ci_build_revision }}
           path: ${{ github.workspace }}/SourceCache/ci-build
           show-progress: false
       - uses: ./SourceCache/ci-build/.github/actions/setup-build
