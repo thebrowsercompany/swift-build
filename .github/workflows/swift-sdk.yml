@@ -66,6 +66,7 @@ jobs:
       brotlidec_library: ${{ steps.platform.outputs.brotlidec_library }}
       android_api_level: ${{ steps.platform.outputs.android_api_level }}
       android_clang_version: ${{ steps.platform.outputs.android_clang_version }}
+      runtime_root: ${{ steps.platform.outputs.runtime_root }}
     steps:
       - name: Show context
         env:
@@ -120,6 +121,17 @@ jobs:
           Set-Output brotlidec_library $Platform.libraries.brotlidec
           Set-Output android_api_level $Platform.configure.android_api_level
           Set-Output android_clang_version $Platform.configure.android_clang_version
+
+          # build.ps1: Get-SDKRuntimeBin, Get-SDKLibexecDir
+          # The directory that receives `usr/bin` and `usr/libexec`, relative to the workspace.
+          # Platforms that stage their runtime install it next to the SDK; for the others it is
+          # the SDK itself.
+          $RuntimeRoot = if ($Platform.stage_runtime) {
+            "BuildRoot/Library/Developer/Runtimes/$($Context.swift_version)"
+          } else {
+            "BuildRoot/Library/Developer/Platforms/$($Platform.name).platform/Developer/SDKs/$($Platform.name).sdk"
+          }
+          Set-Output runtime_root $RuntimeRoot
 
   compiler-runtime:
     needs: [context]
@@ -1092,6 +1104,8 @@ jobs:
           swift-compiler: 'Stage1.Swift'
           cmake-defines: |
             @{
+              'CMAKE_INSTALL_BINDIR' = "${{ github.workspace }}/${{ needs.context.outputs.runtime_root }}/usr/bin";
+              'CMAKE_INSTALL_LIBEXECDIR' = "${{ github.workspace }}/${{ needs.context.outputs.runtime_root }}/usr/libexec";
               'SWIFT_PUBLIC_KEY_TOKEN' = "0000000000000000";
               'SWIFT_ASSEMBLY_VERSION' = "${{ needs.context.outputs.swift_version }}";
               'BUILD_SHARED_LIBS' = "${{ matrix.static && 'NO' || 'YES' }}";
@@ -1142,6 +1156,8 @@ jobs:
           swift-compiler: 'Stage1.Swift'
           cmake-defines: |
             @{
+              'CMAKE_INSTALL_BINDIR' = "${{ github.workspace }}/${{ needs.context.outputs.runtime_root }}/usr/bin";
+              'CMAKE_INSTALL_LIBEXECDIR' = "${{ github.workspace }}/${{ needs.context.outputs.runtime_root }}/usr/libexec";
               'SWIFT_PUBLIC_KEY_TOKEN' = "0000000000000000";
               'SWIFT_ASSEMBLY_VERSION' = "${{ needs.context.outputs.swift_version }}";
               'BUILD_SHARED_LIBS' = "${{ matrix.static && 'NO' || 'YES' }}";
@@ -1181,6 +1197,8 @@ jobs:
           swift-compiler: 'Stage1.Swift'
           cmake-defines: |
             @{
+              'CMAKE_INSTALL_BINDIR' = "${{ github.workspace }}/${{ needs.context.outputs.runtime_root }}/usr/bin";
+              'CMAKE_INSTALL_LIBEXECDIR' = "${{ github.workspace }}/${{ needs.context.outputs.runtime_root }}/usr/libexec";
               'SWIFT_PUBLIC_KEY_TOKEN' = "0000000000000000";
               'SWIFT_ASSEMBLY_VERSION' = "${{ needs.context.outputs.swift_version }}";
               'BUILD_SHARED_LIBS' = "${{ matrix.static && 'NO' || 'YES' }}";
@@ -1218,6 +1236,8 @@ jobs:
           swift-compiler: 'Stage1.Swift'
           cmake-defines: |
             @{
+              'CMAKE_INSTALL_BINDIR' = "${{ github.workspace }}/${{ needs.context.outputs.runtime_root }}/usr/bin";
+              'CMAKE_INSTALL_LIBEXECDIR' = "${{ github.workspace }}/${{ needs.context.outputs.runtime_root }}/usr/libexec";
               'SWIFT_PUBLIC_KEY_TOKEN' = "0000000000000000";
               'SWIFT_ASSEMBLY_VERSION' = "${{ needs.context.outputs.swift_version }}";
               'BUILD_SHARED_LIBS' = "${{ matrix.static && 'NO' || 'YES' }}";
@@ -1257,6 +1277,8 @@ jobs:
           swift-compiler: 'Stage1.Swift'
           cmake-defines: |
             @{
+              'CMAKE_INSTALL_BINDIR' = "${{ github.workspace }}/${{ needs.context.outputs.runtime_root }}/usr/bin";
+              'CMAKE_INSTALL_LIBEXECDIR' = "${{ github.workspace }}/${{ needs.context.outputs.runtime_root }}/usr/libexec";
               'SWIFT_PUBLIC_KEY_TOKEN' = "0000000000000000";
               'SWIFT_ASSEMBLY_VERSION' = "${{ needs.context.outputs.swift_version }}";
               'BUILD_SHARED_LIBS' = "${{ matrix.static && 'NO' || 'YES' }}";
@@ -1296,6 +1318,8 @@ jobs:
           swift-compiler: 'Stage1.Swift'
           cmake-defines: |
             @{
+              'CMAKE_INSTALL_BINDIR' = "${{ github.workspace }}/${{ needs.context.outputs.runtime_root }}/usr/bin";
+              'CMAKE_INSTALL_LIBEXECDIR' = "${{ github.workspace }}/${{ needs.context.outputs.runtime_root }}/usr/libexec";
               'SWIFT_PUBLIC_KEY_TOKEN' = "0000000000000000";
               'SWIFT_ASSEMBLY_VERSION' = "${{ needs.context.outputs.swift_version }}";
               'BUILD_SHARED_LIBS' = "${{ matrix.static && 'NO' || 'YES' }}";
@@ -1337,6 +1361,8 @@ jobs:
           swift-compiler: 'Stage1.Swift'
           cmake-defines: |
             @{
+              'CMAKE_INSTALL_BINDIR' = "${{ github.workspace }}/${{ needs.context.outputs.runtime_root }}/usr/bin";
+              'CMAKE_INSTALL_LIBEXECDIR' = "${{ github.workspace }}/${{ needs.context.outputs.runtime_root }}/usr/libexec";
               'SWIFT_PUBLIC_KEY_TOKEN' = "0000000000000000";
               'SWIFT_ASSEMBLY_VERSION' = "${{ needs.context.outputs.swift_version }}";
               'BUILD_SHARED_LIBS' = "${{ matrix.static && 'NO' || 'YES' }}";
@@ -1375,6 +1401,8 @@ jobs:
           swift-compiler: 'Stage1.Swift'
           cmake-defines: |
             @{
+              'CMAKE_INSTALL_BINDIR' = "${{ github.workspace }}/${{ needs.context.outputs.runtime_root }}/usr/bin";
+              'CMAKE_INSTALL_LIBEXECDIR' = "${{ github.workspace }}/${{ needs.context.outputs.runtime_root }}/usr/libexec";
               'SWIFT_PUBLIC_KEY_TOKEN' = "0000000000000000";
               'SWIFT_ASSEMBLY_VERSION' = "${{ needs.context.outputs.swift_version }}";
               'BUILD_SHARED_LIBS' = "${{ matrix.static && 'NO' || 'YES' }}";
@@ -1416,6 +1444,8 @@ jobs:
           swift-compiler: 'Stage1.Swift'
           cmake-defines: |
             @{
+              'CMAKE_INSTALL_BINDIR' = "${{ github.workspace }}/${{ needs.context.outputs.runtime_root }}/usr/bin";
+              'CMAKE_INSTALL_LIBEXECDIR' = "${{ github.workspace }}/${{ needs.context.outputs.runtime_root }}/usr/libexec";
               'SWIFT_PUBLIC_KEY_TOKEN' = "0000000000000000";
               'SWIFT_ASSEMBLY_VERSION' = "${{ needs.context.outputs.swift_version }}";
               'BUILD_SHARED_LIBS' = "${{ matrix.static && 'NO' || 'YES' }}";
@@ -1461,6 +1491,8 @@ jobs:
           swift-sdk-path: ${{ env.SDK_ROOT }}
           cmake-defines: |
             @{
+               'CMAKE_INSTALL_BINDIR' = "${{ github.workspace }}/${{ needs.context.outputs.runtime_root }}/usr/bin";
+               'CMAKE_INSTALL_LIBEXECDIR' = "${{ github.workspace }}/${{ needs.context.outputs.runtime_root }}/usr/libexec";
                'BUILD_SHARED_LIBS' = "${{ matrix.static && 'NO' || 'YES' }}";
                'BUILD_TESTING' = "NO";
                'CMAKE_FIND_PACKAGE_PREFER_CONFIG' = "YES";
@@ -1502,6 +1534,8 @@ jobs:
           swift-sdk-path: ${{ env.SDK_ROOT }}
           cmake-defines: |
             @{
+              'CMAKE_INSTALL_BINDIR' = "${{ github.workspace }}/${{ needs.context.outputs.runtime_root }}/usr/bin";
+              'CMAKE_INSTALL_LIBEXECDIR' = "${{ github.workspace }}/${{ needs.context.outputs.runtime_root }}/usr/libexec";
               'BUILD_SHARED_LIBS' = "${{ matrix.static && 'NO' || 'YES' }}";
               'CMAKE_NINJA_FORCE_RESPONSE_FILE' = "YES";
               'CMAKE_Swift_FLAGS' = ${{ matrix.static && '@("-static-stdlib", "-Xfrontend", "-use-static-resource-dir")' || '@()' }};
@@ -1560,6 +1594,8 @@ jobs:
           swift-compiler: 'Stage1.Swift'
           cmake-defines: |
             @{
+              'CMAKE_INSTALL_BINDIR' = "${{ github.workspace }}/${{ needs.context.outputs.runtime_root }}/usr/bin";
+              'CMAKE_INSTALL_LIBEXECDIR' = "${{ github.workspace }}/${{ needs.context.outputs.runtime_root }}/usr/libexec";
               'SWIFT_PUBLIC_KEY_TOKEN' = "0000000000000000";
               'SWIFT_ASSEMBLY_VERSION' = "${{ needs.context.outputs.swift_version }}";
               'CMAKE_Swift_FLAGS' = @("-static-stdlib");
@@ -1799,6 +1835,12 @@ jobs:
         with:
           name: ${{ needs.context.outputs.os }}-${{ matrix.arch }}-${{ matrix.static && 'static' || 'shared' }}-sdk
           path: ${{ env.PLATFORM_ROOT }}
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ fromJSON(needs.context.outputs.platform).stage_runtime }}
+        with:
+          name: ${{ needs.context.outputs.os }}-${{ matrix.arch }}-${{ matrix.static && 'static' || 'shared' }}-runtime
+          path: ${{ github.workspace }}/${{ needs.context.outputs.runtime_root }}
 
       - name: Upload files for symbol publishing
         if: ${{ fromJSON(needs.context.outputs.platform).publish_symbols && fromJSON(needs.context.outputs.debug_info) }}
