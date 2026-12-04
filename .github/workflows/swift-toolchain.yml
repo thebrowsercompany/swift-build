@@ -2374,12 +2374,11 @@ jobs:
         with:
           name: Windows-${{ matrix.arch }}-shared-sdk
           path: ${{ github.workspace }}/BinaryCache/SDK/Library/Developer/Platforms/Windows.platform
-      - name: Download Host SDK
+      - name: Download Build Runtime
         uses: actions/download-artifact@v4
-        if: matrix.arch != needs.context.outputs.build_arch
         with:
-          name: Windows-${{ needs.context.outputs.build_arch }}-shared-sdk
-          path: ${{ github.workspace }}/BinaryCache/HostSDK/Library/Developer/Platforms/Windows.platform
+          name: Windows-${{ needs.context.outputs.build_arch }}-shared-runtime
+          path: ${{ github.workspace }}/BinaryCache/BuildRuntime
       - uses: actions/checkout@v4.2.2
         with:
           repository: apple/swift-foundation
@@ -2393,10 +2392,9 @@ jobs:
           path: ${{ github.workspace }}/SourceCache/swift-testing
           show-progress: false
 
-      - name: Add Host SDK runtime to PATH
+      - name: Add Build runtime to PATH
         run: |
-          $SDKCache = if ("${{ matrix.arch }}" -eq "${{ needs.context.outputs.build_arch }}") { "SDK" } else { "HostSDK" }
-          $RuntimePath = cygpath -w "${{ github.workspace }}/BinaryCache/$SDKCache/Library/Developer/Platforms/Windows.platform/Developer/SDKs/Windows.sdk/usr/bin"
+          $RuntimePath = cygpath -w "${{ github.workspace }}/BinaryCache/BuildRuntime/usr/bin"
           $RuntimePath | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Relocate SwiftSyntax
@@ -2750,13 +2748,12 @@ jobs:
         with:
           name: Windows-${{ matrix.arch }}-shared-sdk
           path: ${{ github.workspace }}/BinaryCache/Library/Developer/Platforms/Windows.platform
-      - name: Download Host SDK
+      - name: Download Build Runtime
         uses: actions/download-artifact@v4
-        if: matrix.arch != needs.context.outputs.build_arch
         with:
-          name: Windows-${{ needs.context.outputs.build_arch }}-shared-sdk
-          path: ${{ github.workspace }}/BinaryCache/HostSDK/Library/Developer/Platforms/Windows.platform
-      - name: Download Host Macros
+          name: Windows-${{ needs.context.outputs.build_arch }}-shared-runtime
+          path: ${{ github.workspace }}/BinaryCache/BuildRuntime
+      - name: Download Build Macros
         uses: actions/download-artifact@v4
         with:
           name: Windows-${{ needs.context.outputs.build_arch }}-macros
@@ -2904,14 +2901,9 @@ jobs:
           path: ${{ github.workspace }}/SourceCache/swift
           show-progress: false
 
-      - name: Add Host SDK runtime to PATH
+      - name: Add Build runtime to PATH
         run: |
-          $RuntimeLibrary = if ("${{ matrix.arch }}" -eq "${{ needs.context.outputs.build_arch }}") {
-            "${{ github.workspace }}/BinaryCache/Library"
-          } else {
-            "${{ github.workspace }}/BinaryCache/HostSDK/Library"
-          }
-          $RTLPath = cygpath -w "$RuntimeLibrary/Developer/Platforms/Windows.platform/Developer/SDKs/Windows.sdk/usr/bin"
+          $RTLPath = cygpath -w "${{ github.workspace }}/BinaryCache/BuildRuntime/usr/bin"
           $RTLPath | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
           $SDKRoot = cygpath -w ${{ github.workspace }}/BinaryCache/Library/Developer/Platforms/Windows.platform/Developer/SDKs/Windows.sdk
@@ -3763,12 +3755,19 @@ jobs:
         with:
           name: Windows-${{ matrix.arch }}-shared-sdk
           path: ${{ github.workspace }}/BinaryCache/Library/Developer/Platforms/Windows.platform
-      - name: Download Host SDK
+      - name: Download Build Runtime
         uses: actions/download-artifact@v4
-        if: matrix.arch != needs.context.outputs.build_arch
         with:
-          name: Windows-${{ needs.context.outputs.build_arch }}-shared-sdk
-          path: ${{ github.workspace }}/BinaryCache/HostSDK/Library/Developer/Platforms/Windows.platform
+          name: Windows-${{ needs.context.outputs.build_arch }}-shared-runtime
+          path: ${{ github.workspace }}/BinaryCache/BuildRuntime
+      # TODO: Make the SwiftCore CMake package relocatable across jobs. It records the absolute path
+      # that the runtime DLLs were installed to in the SDK job, and CMake checks that they exist
+      # when the overlay is regenerated below, so download them to that same path.
+      - name: Download Target Runtime
+        uses: actions/download-artifact@v4
+        with:
+          name: Windows-${{ matrix.arch }}-shared-runtime
+          path: ${{ github.workspace }}/BuildRoot/Library/Developer/Runtimes/${{ needs.context.outputs.swift_version }}
 
       - uses: actions/checkout@v4.2.2
         with:
@@ -3794,14 +3793,9 @@ jobs:
           $Contents = $Contents.Replace($BuildTreeReference, '${_IMPORT_PREFIX}/lib/swift/windows/${{ matrix.cpu }}/swiftrt.obj')
           Set-Content -Path $SwiftCoreTargets -Value $Contents
 
-      - name: Add Host SDK runtime to PATH
+      - name: Add Build runtime to PATH
         run: |
-          $RuntimeLibrary = if ("${{ matrix.arch }}" -eq "${{ needs.context.outputs.build_arch }}") {
-            "${{ github.workspace }}/BinaryCache/Library"
-          } else {
-            "${{ github.workspace }}/BinaryCache/HostSDK/Library"
-          }
-          $RTLPath = cygpath -w "$RuntimeLibrary/Developer/Platforms/Windows.platform/Developer/SDKs/Windows.sdk/usr/bin"
+          $RTLPath = cygpath -w "${{ github.workspace }}/BinaryCache/BuildRuntime/usr/bin"
           $RTLPath | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
           $SDKRoot = cygpath -w "${{ github.workspace }}/BinaryCache/Library/Developer/Platforms/Windows.platform/Developer/SDKs/Windows.sdk"
@@ -4927,12 +4921,12 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: Windows-${{ matrix.arch }}-static-sdk
-          path: ${{ github.workspace }}/BuildRoot/Library/Developer/Platforms/Windows.platform
+          name: Windows-${{ matrix.arch }}-static-runtime
+          path: ${{ github.workspace }}/BuildRoot/Library/Developer/Runtimes
       - uses: actions/download-artifact@v4
         with:
-          name: Windows-${{ matrix.arch }}-shared-sdk
-          path: ${{ github.workspace }}/BuildRoot/Library/Developer/Platforms/Windows.platform
+          name: Windows-${{ matrix.arch }}-shared-runtime
+          path: ${{ github.workspace }}/BuildRoot/Library/Developer/Runtimes
 
       - uses: actions/checkout@v4.2.2
         with:
@@ -4940,14 +4934,6 @@ jobs:
           ref: ${{ needs.context.outputs.swift_installer_scripts_revision }}
           path: ${{ github.workspace }}/SourceCache/swift-installer-scripts
           show-progress: false
-
-      - name: Stage runtime payload from SDKs
-        run: |
-          New-Item -Path "${{ github.workspace }}/BuildRoot/Library/Developer/Runtimes/usr" -ItemType Directory -Force | Out-Null
-
-          Move-Item "${{ github.workspace }}/BuildRoot/Library/Developer/Platforms/Windows.platform/Developer/SDKs/Windows.sdk/usr/bin" "${{ github.workspace }}/BuildRoot/Library/Developer/Runtimes/usr"
-
-          Move-Item "${{ github.workspace }}/BuildRoot/Library/Developer/Platforms/Windows.platform/Developer/SDKs/Windows.sdk/usr/libexec" "${{ github.workspace }}/BuildRoot/Library/Developer/Runtimes/usr"
 
       - name: Decode signing certificate
         if: fromJSON(needs.context.outputs.signed) && steps.signing_mode.outputs.azure_vault == 'false'
@@ -5315,13 +5301,14 @@ jobs:
         with:
           name: Windows-amd64-static-sdk
           path: ${{ github.workspace }}/BuildRoot/Library/Developer/Platforms/Windows.platform
-
-      - run: |
-          New-Item -Path "${{ github.workspace }}/BuildRoot/Library/Developer/Runtimes/Windows-x86_64/usr" -ItemType Directory -Force | Out-Null
-
-          Move-Item "${{ github.workspace }}/BuildRoot/Library/Developer/Platforms/Windows.platform/Developer/SDKs/Windows.sdk/usr/bin" "${{ github.workspace }}/BuildRoot/Library/Developer/Runtimes/Windows-x86_64/usr"
-
-          Move-Item "${{ github.workspace }}/BuildRoot/Library/Developer/Platforms/Windows.platform/Developer/SDKs/Windows.sdk/usr/libexec" "${{ github.workspace }}/BuildRoot/Library/Developer/Runtimes/Windows-x86_64/usr"
+      - uses: actions/download-artifact@v4
+        with:
+          name: Windows-amd64-shared-runtime
+          path: ${{ github.workspace }}/BuildRoot/Library/Developer/Runtimes/Windows-x86_64
+      - uses: actions/download-artifact@v4
+        with:
+          name: Windows-amd64-static-runtime
+          path: ${{ github.workspace }}/BuildRoot/Library/Developer/Runtimes/Windows-x86_64
 
       - uses: actions/download-artifact@v4
         with:
@@ -5331,13 +5318,14 @@ jobs:
         with:
           name: Windows-arm64-static-sdk
           path: ${{ github.workspace }}/BuildRoot/Library/Developer/Platforms/Windows.platform
-
-      - run: |
-          New-Item -Path "${{ github.workspace }}/BuildRoot/Library/Developer/Runtimes/Windows-aarch64/usr" -ItemType Directory -Force | Out-Null
-
-          Move-Item "${{ github.workspace }}/BuildRoot/Library/Developer/Platforms/Windows.platform/Developer/SDKs/Windows.sdk/usr/bin" "${{ github.workspace }}/BuildRoot/Library/Developer/Runtimes/Windows-aarch64/usr"
-
-          Move-Item "${{ github.workspace }}/BuildRoot/Library/Developer/Platforms/Windows.platform/Developer/SDKs/Windows.sdk/usr/libexec" "${{ github.workspace }}/BuildRoot/Library/Developer/Runtimes/Windows-aarch64/usr"
+      - uses: actions/download-artifact@v4
+        with:
+          name: Windows-arm64-shared-runtime
+          path: ${{ github.workspace }}/BuildRoot/Library/Developer/Runtimes/Windows-aarch64
+      - uses: actions/download-artifact@v4
+        with:
+          name: Windows-arm64-static-runtime
+          path: ${{ github.workspace }}/BuildRoot/Library/Developer/Runtimes/Windows-aarch64
 
       - uses: actions/download-artifact@v4
         with:
@@ -5347,15 +5335,14 @@ jobs:
         with:
           name: Windows-x86-static-sdk
           path: ${{ github.workspace }}/BuildRoot/Library/Developer/Platforms/Windows.platform
-
-      - run: |
-          New-Item -Path "${{ github.workspace }}/BuildRoot/Library/Developer/Runtimes/Windows-i686/usr" -ItemType Directory -Force | Out-Null
-
-          Move-Item "${{ github.workspace }}/BuildRoot/Library/Developer/Platforms/Windows.platform/Developer/SDKs/Windows.sdk/usr/bin" "${{ github.workspace }}/BuildRoot/Library/Developer/Runtimes/Windows-i686/usr"
-
-          # swift-backtrace is currently disabled for Windows x86 https://github.com/swiftlang/swift/issues/87499
-          # Uncomment the following when it is enabled
-          # Move-Item "${{ github.workspace }}/BuildRoot/Library/Developer/Platforms/Windows.platform/Developer/SDKs/Windows.sdk/usr/bin/libexec" "${{ github.workspace }}/BuildRoot/Library/Developer/Runtimes/Windows-i686/usr"
+      - uses: actions/download-artifact@v4
+        with:
+          name: Windows-x86-shared-runtime
+          path: ${{ github.workspace }}/BuildRoot/Library/Developer/Runtimes/Windows-i686
+      - uses: actions/download-artifact@v4
+        with:
+          name: Windows-x86-static-runtime
+          path: ${{ github.workspace }}/BuildRoot/Library/Developer/Runtimes/Windows-i686
 
       - uses: actions/checkout@v4.2.2
         with:
@@ -6505,11 +6492,16 @@ jobs:
           name: Windows-${{ needs.context.outputs.build_arch }}-stage1-compiler
           path: ${{ github.workspace }}/BinaryCache/stage1/Library
 
-      - name: Download Host SDK
+      - name: Download Build SDK
         uses: actions/download-artifact@v4
         with:
           name: Windows-${{ needs.context.outputs.build_arch }}-shared-sdk
           path: ${{ github.workspace }}/BinaryCache/SDK/Library/Developer/Platforms/Windows.platform
+      - name: Download Build Runtime
+        uses: actions/download-artifact@v4
+        with:
+          name: Windows-${{ needs.context.outputs.build_arch }}-shared-runtime
+          path: ${{ github.workspace }}/BinaryCache/BuildRuntime
 
       - name: Compute workspace hash
         id: workspace_hash
@@ -6751,10 +6743,10 @@ jobs:
 
       - name: Test Compiler
         run: |
-          $env:Path = "${{ github.workspace }}\BinaryCache\SDK\Library\Developer\Platforms\Windows.platform\Developer\SDKs\Windows.sdk\usr\bin;${{ github.workspace }}\BinaryCache\Library\cmark-gfm-${{ needs.context.outputs.swift_cmark_version }}\usr\bin;${{ github.workspace }}\BinaryCache\1\tools\swift\libdispatch-windows-${{ needs.context.outputs.build_cpu }}-prefix\bin;${{ github.workspace }}\BinaryCache\1\bin;$env:Path;$env:VSInstallRoot\DIA SDK\bin\${{ needs.context.outputs.build_arch }}"
+          $env:Path = "${{ github.workspace }}\BinaryCache\BuildRuntime\usr\bin;${{ github.workspace }}\BinaryCache\Library\cmark-gfm-${{ needs.context.outputs.swift_cmark_version }}\usr\bin;${{ github.workspace }}\BinaryCache\1\tools\swift\libdispatch-windows-${{ needs.context.outputs.build_cpu }}-prefix\bin;${{ github.workspace }}\BinaryCache\1\bin;$env:Path;$env:VSInstallRoot\DIA SDK\bin\${{ needs.context.outputs.build_arch }}"
 
           $BinaryDir = "${{ github.workspace }}\BinaryCache\1\bin"
-          $RuntimeSourceDir = "${{ github.workspace }}\BinaryCache\SDK\Library\Developer\Platforms\Windows.platform\Developer\SDKs\Windows.sdk\usr\bin"
+          $RuntimeSourceDir = "${{ github.workspace }}\BinaryCache\BuildRuntime\usr\bin"
           $AssemblyName = "swiftToolchainRuntime"
           $AssemblyVersion = "1.0.0.0"
           $ProcessorArchitecture = "${{ needs.context.outputs.build_arch }}"
