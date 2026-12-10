@@ -6752,6 +6752,15 @@ jobs:
         run: |
           $env:Path = "${{ github.workspace }}\BinaryCache\BuildRuntime\usr\bin;${{ github.workspace }}\BinaryCache\Library\cmark-gfm-${{ needs.context.outputs.swift_cmark_version }}\usr\bin;${{ github.workspace }}\BinaryCache\1\tools\swift\libdispatch-windows-${{ needs.context.outputs.build_cpu }}-prefix\bin;${{ github.workspace }}\BinaryCache\1\bin;$env:Path;$env:VSInstallRoot\DIA SDK\bin\${{ needs.context.outputs.build_arch }}"
 
+          # TODO: Remove once swiftlang/swift#95060 is fixed. These tests fail on Windows ARM64. The
+          # suite name limits the entries to that architecture, and the job fails when one of them
+          # unexpectedly passes.
+          $env:LIT_XFAIL = @(
+            "Swift(windows-aarch64) :: Backtracing/Overflow.test",
+            "Swift(windows-aarch64) :: Backtracing/StackOverflow.test",
+            "Swift(windows-aarch64) :: Backtracing/WithSourceCode/StackOverflowFriendly.test"
+          ) -join ";"
+
           $BinaryDir = "${{ github.workspace }}\BinaryCache\1\bin"
           $RuntimeSourceDir = "${{ github.workspace }}\BinaryCache\BuildRuntime\usr\bin"
           $AssemblyName = "swiftToolchainRuntime"
