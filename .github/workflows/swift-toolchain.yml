@@ -99,7 +99,7 @@ on:
         required: false
 
       pgo_profile:
-        description: 'PGO Profile (S3 URI)'
+        description: 'PGO Profile (S3 URI, which may contain {variant} and {arch})'
         required: false
         type: string
 
@@ -159,7 +159,7 @@ on:
         type: string
 
       pgo_profile:
-        description: 'S3 URI of the profile to optimize with when `pgo` is `use`. If not provided, the `PGO_PROFILE_URI` variable is used'
+        description: 'S3 URI of the profile to optimize with when `pgo` is `use`. `{variant}` and `{arch}` in it stand for the variant and the host architecture of the compilers being built. If not provided, the `PGO_PROFILE_URI` variable is used'
         required: false
         type: string
 
@@ -341,6 +341,14 @@ jobs:
             use)
               if [[ "${INPUT_PGO_PROFILE}" != s3://* ]]; then
                 echo "::error::pgo: use needs the S3 URI of a profile, from the pgo_profile input or the PGO_PROFILE_URI variable."
+                exit 1
+              fi
+              # A misspelt placeholder would otherwise only show when the
+              # Stage2 compiler job fails to download the profile.
+              REST="${INPUT_PGO_PROFILE//\{variant\}/}"
+              REST="${REST//\{arch\}/}"
+              if [[ "${REST}" == *[{}]* ]]; then
+                echo "::error::The URI of the profile may contain {variant} and {arch}, and no other braces: ${INPUT_PGO_PROFILE}"
                 exit 1
               fi
               if [[ -z "${INPUT_PGO_AWS_ARN}" || -z "${INPUT_PGO_AWS_REGION}" ]]; then
@@ -2110,14 +2118,19 @@ jobs:
         if: matrix.variant == 'NoAsserts' && inputs.pgo == 'use'
         env:
           PGO_PROFILE_URI: ${{ inputs.pgo_profile || vars.PGO_PROFILE_URI }}
+          PGO_VARIANT: ${{ matrix.variant }}
+          PGO_ARCH: ${{ matrix.arch }}
         run: |
+          # One profile can serve every kind of compiler, or the URI can name
+          # one for each with these placeholders.
+          $URI = $env:PGO_PROFILE_URI.Replace("{variant}", $env:PGO_VARIANT).Replace("{arch}", $env:PGO_ARCH)
           $Profile = "${{ github.workspace }}\BinaryCache\pgo\compilers.profdata"
           New-Item -ItemType Directory -Path (Split-Path -Path $Profile -Parent) -Force | Out-Null
-          aws s3 cp $env:PGO_PROFILE_URI $Profile --no-progress
+          aws s3 cp $URI $Profile --no-progress
           if ($LASTEXITCODE -ne 0) {
-            throw "Downloading the PGO profile failed with exit code $LASTEXITCODE."
+            throw "Downloading the PGO profile $URI failed with exit code $LASTEXITCODE."
           }
-          Write-Host "PGO profile: $((Get-Item $Profile).Length) bytes, SHA256 $((Get-FileHash -Path $Profile -Algorithm SHA256).Hash)"
+          Write-Host "PGO profile: $URI, $((Get-Item $Profile).Length) bytes, SHA256 $((Get-FileHash -Path $Profile -Algorithm SHA256).Hash)"
 
       # Note: build.ps1 has no counterpart to this step. Only the compilers
       # without assertions are instrumented or optimized: a profile matches the
