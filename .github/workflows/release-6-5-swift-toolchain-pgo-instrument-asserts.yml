@@ -1,0 +1,45 @@
+name: Release 6.5 Toolchains - PGO Instrumented (Asserts)
+
+# Builds the release/6.5 toolchain with instrumented compilers which have
+# assertions, for recording the profile of that branch's Asserts compilers
+# (docs/ProfileGuidedOptimization.md). It is what
+# release-6-5-swift-toolchain-pgo-instrument.yml is for the NoAsserts
+# compilers, and a run of its own because both produce installers of the same
+# names. Nothing is released.
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Once a day, after the other instrumented toolchains have started.
+    - cron: "45 3 * * *"
+
+jobs:
+  build-release-6_5:
+    uses: thebrowsercompany/swift-build/.github/workflows/swift-toolchain.yml@release/6.5
+    with:
+      # Source/Repository Configuration
+      ci_build_branch: 'refs/heads/release/6.5'
+      swift_version: "6.5.0"
+      # Build Configuration
+      windows_build_arch: amd64
+      # The instrumented compilers add about 300 MB to an installer, which the
+      # Android SDK would bring close to 2 GB.
+      build_android: false
+      android_api_level: 28
+      pgo: instrument
+      pgo_instrument_assertions: true
+      # Output/Publishing
+      create_release: false
+      create_snapshot: false
+      # Infrastructure/Runners
+      # As in release-6-5-swift-toolchain-schedule.yml: a profile only applies
+      # in full to compilers built in the directories the instrumented ones
+      # were built in.
+      windows_x64_default_runner: ${{ vars.USE_CIRUN == 'true' && format('cirun-win11-pro-x64-16-2025-10-15--{0}', github.run_id) || 'swift-build-windows-latest-8-cores' }}
+      windows_x64_compilers_runner: ${{ vars.USE_CIRUN == 'true' && format('cirun-win11-pro-x64-64-2025-10-15--{0}', github.run_id) || 'swift-build-windows-latest-64-cores' }}
+    secrets: inherit
+    permissions:
+      attestations: write
+      contents: write
+      packages: write
+      id-token: write
