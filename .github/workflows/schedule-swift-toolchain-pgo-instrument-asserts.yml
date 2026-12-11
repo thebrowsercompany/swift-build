@@ -1,0 +1,51 @@
+name: Schedule - PGO Instrumented Toolchain (Asserts)
+
+# Builds the toolchain with instrumented compilers which have assertions, for
+# recording the profile of the Asserts compilers
+# (docs/ProfileGuidedOptimization.md). It is what
+# schedule-swift-toolchain-pgo-instrument.yml is for the NoAsserts compilers,
+# and a run of its own because both produce installers of the same names.
+# Nothing is released: the recording takes the installers from this run's
+# artifacts.
+
+on:
+  schedule:
+    # Once a day, after schedule-swift-toolchain-pgo-instrument.yml has started.
+    - cron: "15 3 * * *"
+
+  # Allows us to trigger toolchain builds on-demand using the same inputs as scheduled builds.
+  # For more control over the swift-toolchain.yml's inputs, trigger that workflow directly.
+  workflow_dispatch:
+
+jobs:
+  call_development_snapshot:
+    name: Development Snapshot
+    uses: ./.github/workflows/swift-toolchain.yml
+    with:
+      # Source/Repository Configuration
+      ci_build_branch: ${{ github.ref }}
+      # Build Configuration
+      windows_build_arch: amd64
+      # The instrumented compilers add about 300 MB to an installer, which the
+      # Android SDK would bring close to 2 GB.
+      build_android: false
+      android_api_level: 28
+      use_host_toolchain: false
+      pgo: instrument
+      pgo_instrument_assertions: true
+      # Output/Publishing
+      create_release: false
+      create_snapshot: false
+      # Infrastructure/Runners
+      # As in schedule-swift-toolchain.yml: a profile only applies in full to
+      # compilers built in the directories the instrumented ones were built in.
+      windows_x64_default_runner: ${{ vars.USE_CIRUN == 'true' && format('cirun-win11-pro-x64-16--{0}', github.run_id) || 'swift-build-windows-latest-8-cores' }}
+      windows_x64_compilers_runner: ${{ vars.USE_CIRUN == 'true' && format('cirun-win11-pro-x64-64--{0}', github.run_id) || 'swift-build-windows-latest-64-cores' }}
+      windows_arm64_default_runner: ${{ vars.USE_CIRUN == 'true' && format('cirun-win11-pro-arm64-16--{0}', github.run_id) || 'swift-build-windows-arm64-latest-8-cores' }}
+      windows_arm64_compilers_runner: ${{ vars.USE_CIRUN == 'true' && format('cirun-win11-pro-arm64-64--{0}', github.run_id) || 'swift-build-windows-arm64-latest-32-cores' }}
+    secrets: inherit
+    permissions:
+      attestations: write
+      contents: write
+      packages: write
+      id-token: write
