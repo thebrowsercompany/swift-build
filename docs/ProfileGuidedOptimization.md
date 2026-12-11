@@ -77,6 +77,12 @@ builds both on the same kind of runner. Where the profile was recorded does not 
    workload which indexes while it builds then has every Swift compiler process index the SDK's
    modules again: it takes several times as long, and that is what the profile records. Set the
    dates of such files to the present first.
+   The Asserts compilers have a profile of their own: assertions add branches, and a function
+   which has them finds no counts in a recording of the NoAsserts compilers. To record it, run
+   the workflow with `pgo_instrument_assertions` as well. The instrumented compilers are then
+   built with assertions. They are still installed as the NoAsserts toolchain, because the
+   Asserts compilers of a run build its SDKs and tools and so cannot be the instrumented ones.
+   `pgo: use` does not apply a profile to the Asserts compilers yet.
 3. Merge the raw profiles with the `llvm-profdata` of the Asserts toolchain from the same
    installer. It is built from the same sources, so it reads their format, and it is not
    instrumented itself:
