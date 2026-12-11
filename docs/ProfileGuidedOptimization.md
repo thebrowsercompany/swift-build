@@ -27,11 +27,15 @@ Swift code of the NoAsserts compilers with it (`-fprofile-use=`, `-ir-profile-us
   does, so the role should be allowed nothing else.
 - The variable `PGO_AWS_REGION`: the region of the bucket.
 - The location of the profile, as an `s3://<bucket>/<key>` URI: the `pgo_profile` input, or the
-  `PGO_PROFILE_URI` variable if the input is empty.
+  `PGO_PROFILE_URI` variable if the input is empty. One profile can serve every job which builds
+  with one. To give each its own, put `{variant}` and `{arch}` in the URI, as in
+  `s3://<bucket>/main/{variant}-{arch}.profdata`: a job replaces them with the variant of the
+  compilers it builds (`NoAsserts`, the only one built with a profile) and the architecture they
+  run on (`amd64` or `arm64`).
 
-The job logs the size and the SHA-256 of the profile it used. sccache is off for a build with a
-profile (and for an instrumented one): it does not look at the profile, which changes the objects
-without changing the command lines.
+The job logs the URI, the size and the SHA-256 of the profile it used. sccache is off for a build
+with a profile (and for an instrumented one): it does not look at the profile, which changes the
+objects without changing the command lines.
 
 A profile ages as the compilers' sources change. A function whose control flow is not what it was
 when the profile was recorded is compiled without its counts, with a warning (`function control
@@ -97,3 +101,7 @@ and the x64 and ARM64 builds of the compilers differ in that hash for about 3% o
 which hold about 15% of the counts. A profile recorded on one architecture alone leaves those
 functions without counts on the other. The merged file holds both records of such a function, and
 each build picks its own.
+
+The alternative is a profile for each host architecture: skip step 4, upload the two, and name them
+with `{arch}` in the URI. When it was measured, the merged profile served each architecture as
+well as its own did.
