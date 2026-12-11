@@ -1713,30 +1713,6 @@ jobs:
       context: ${{ toJSON(needs.context.outputs) }}
     secrets: inherit
 
-  # The Android jobs are skipped when the Android SDK is not built, which would
-  # also skip every job depending on them. This job turns that skip into a
-  # success so the rest of the build can depend on it unconditionally.
-  android_gate:
-    name: Android SDK Gate
-    needs: [ds2_tools, android_sdk, android_package]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check Android results
-        env:
-          RESULTS: ${{ toJSON(needs) }}
-          EXPECTED: ${{ inputs.build_android && 'success' || 'skipped' }}
-        run: |
-          $Results = $env:RESULTS | ConvertFrom-Json
-          $ExitCode = 0
-          foreach ($Job in $Results.PSObject.Properties) {
-            if ($Job.Value.result -ne $env:EXPECTED) {
-              Write-Host "::error::$($Job.Name) finished with result '$($Job.Value.result)', expected '$env:EXPECTED'."
-              $ExitCode = 1
-            }
-          }
-          exit $ExitCode
-
   stage2-libxml2:
     needs: [context, stage1-compiler]
     runs-on: ${{ needs.context.outputs.default_build_runner }}
@@ -5819,8 +5795,14 @@ jobs:
             ${{ github.workspace }}/BinaryCache/installer/Release/${{ needs.context.outputs.build_arch }}/res.msi
             ${{ github.workspace }}/BinaryCache/installer/Release/${{ needs.context.outputs.build_arch }}/res.cab
 
+  # The Android jobs are skipped when the Android SDK is not built. A skipped
+  # job makes the implicit `success()` check false for every job that follows
+  # it in the dependency chain, so these jobs check that nothing failed
+  # instead. `failure()` is also true when a job was skipped because something
+  # upstream of it failed.
   installer:
-    needs: [context, package_build_tools, package_developer_tools, package_debugging_tools, package_runtimes, package_windows_platform, android_gate, package_python, package_resources]
+    needs: [context, package_build_tools, package_developer_tools, package_debugging_tools, package_runtimes, package_windows_platform, android_package, package_python, package_resources]
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ${{ needs.context.outputs.default_build_runner }}
 
     strategy:
@@ -6125,6 +6107,7 @@ jobs:
 
   smoke_test:
     needs: [context, installer]
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ${{ needs.context.outputs.default_build_runner }}
     env:
       SMOKE_TESTS_FAILED: 'false'
@@ -6315,7 +6298,7 @@ jobs:
           }
 
   smoke_test_android:
-    if: inputs.build_android
+    if: ${{ !cancelled() && !failure() && inputs.build_android }}
     needs: [context, installer]
     runs-on: ${{ needs.context.outputs.default_build_runner }}
 
@@ -6889,10 +6872,11 @@ jobs:
 
   # `snapshot` and `release` only run once the whole build succeeded, which is
   # expressed by depending on every terminal job of the build through this
-  # gate. The symbol publishing and Android smoke test jobs are conditional, so
-  # the implicit `success()` check cannot be used: each result is compared
-  # against what the job's own condition implies, so a job that was skipped
-  # because something upstream of it failed is rejected rather than accepted.
+  # gate. The gate always runs, so that a job that did not run is noticed: no
+  # job may have failed, and the jobs that every build runs must have
+  # succeeded. The symbol publishing and Android smoke test jobs are
+  # conditional and may be skipped. When one of them is skipped because
+  # something upstream of it failed, the smoke tests are skipped as well.
   publish_gate:
     name: Publish Gate
     needs: [context, stage2-compiler-symbols-azure, stage2-compiler-symbols-r2, macros-symbols-azure, macros-symbols-r2, sdk-symbols-azure, sdk-symbols-r2, devtools-symbols-azure, devtools-symbols-r2, smoke_test, redistributable_smoke_test, smoke_test_android, swift_test]
@@ -6900,34 +6884,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check build results
-        env:
-          RESULTS: ${{ toJSON(needs) }}
-          SYMBOLS_AZURE_EXPECTED: ${{ fromJSON(needs.context.outputs.debug_info) && 'success' || 'skipped' }}
-          SYMBOLS_R2_EXPECTED: ${{ fromJSON(needs.context.outputs.debug_info) && inputs.create_release && 'success' || 'skipped' }}
-          ANDROID_EXPECTED: ${{ inputs.build_android && 'success' || 'skipped' }}
+        if: >-
+          ${{
+            contains(needs.*.result, 'failure') ||
+            contains(needs.*.result, 'cancelled') ||
+            needs.smoke_test.result != 'success' ||
+            needs.redistributable_smoke_test.result != 'success' ||
+            needs.swift_test.result != 'success'
+          }}
         run: |
-          $Results = $env:RESULTS | ConvertFrom-Json
-          $ExitCode = 0
-          foreach ($Job in $Results.PSObject.Properties) {
-            $Expected = switch -Wildcard ($Job.Name) {
-              '*-symbols-azure' { $env:SYMBOLS_AZURE_EXPECTED }
-              '*-symbols-r2' { $env:SYMBOLS_R2_EXPECTED }
-              'smoke_test_android' { $env:ANDROID_EXPECTED }
-              default { 'success' }
-            }
-            if ($Job.Value.result -ne $Expected) {
-              Write-Host "::error::$($Job.Name) finished with result '$($Job.Value.result)', expected '$Expected'."
-              $ExitCode = 1
-            }
-          }
-          exit $ExitCode
+          Write-Host "::error::A job failed, or a job that every build runs did not run."
+          exit 1
 
   snapshot:
     runs-on: ubuntu-latest
     permissions:
       contents: write
     needs: [context, publish_gate]
-    if: inputs.create_snapshot == true && github.event_name == 'schedule'
+    if: ${{ !cancelled() && !failure() && inputs.create_snapshot == true && github.event_name == 'schedule' }}
     steps:
       - uses: actions/checkout@v4.2.2
         with:
@@ -6955,7 +6929,7 @@ jobs:
     permissions:
       contents: write
     needs: [context, publish_gate]
-    if: inputs.create_release == true
+    if: ${{ !cancelled() && !failure() && inputs.create_release == true }}
     steps:
       - uses: actions/download-artifact@v4
         with:
