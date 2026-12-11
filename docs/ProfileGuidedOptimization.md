@@ -3,22 +3,22 @@
 The `swift-toolchain.yml` workflow can build the Stage2 compilers in three ways, selected with its
 `pgo` input:
 
-| `pgo` | The NoAsserts Stage2 compilers are |
+| `pgo` | The Stage2 compilers are |
 |---|---|
 | `none` (default) | built without a profile |
-| `instrument` | built with instrumentation, so that they record an execution profile whenever they run |
-| `use` | optimized with a profile recorded earlier |
+| `instrument` | as with `none`, except that the NoAsserts ones are instrumented and record a profile when they run |
+| `use` | optimized with a profile recorded earlier, in both variants |
 
 "Compilers" is everything the `stage2-compiler` job builds: clang, lld, the Swift frontend with its
-Swift modules and swift-syntax libraries, the LLVM DLL, LLDB and the LLVM tools. Only the NoAsserts
-variant changes, because a profile matches the code which recorded it and no other. The Asserts
-compilers, the SDKs and the developer tools (including the Swift driver) are built the same way in
-all three modes.
+Swift modules and swift-syntax libraries, the LLVM DLL, LLDB and the LLVM tools. The SDKs and the
+developer tools (including the Swift driver) are built the same way in all three modes. So are the
+Asserts compilers with `instrument`: they build the SDKs and tools of the same run, which
+instrumented compilers would do slowly, writing a profile wherever they run.
 
 ## Building with a profile
 
-With `pgo: use` the `stage2-compiler` job downloads a profile from S3 and compiles the C, C++ and
-Swift code of the NoAsserts compilers with it (`-fprofile-use=`, `-ir-profile-use=`). It needs:
+With `pgo: use` each `stage2-compiler` job downloads a profile from S3 and compiles the C, C++ and
+Swift code of its compilers with it (`-fprofile-use=`, `-ir-profile-use=`). It needs:
 
 - The variable `PGO_AWS_ARN`: the ARN of an AWS role which may read the profile (`s3:GetObject`).
   The job assumes it with the workflow's OIDC token, as it does the sccache role, so no AWS key is
@@ -30,8 +30,8 @@ Swift code of the NoAsserts compilers with it (`-fprofile-use=`, `-ir-profile-us
   `PGO_PROFILE_URI` variable if the input is empty. One profile can serve every job which builds
   with one. To give each its own, put `{variant}` and `{arch}` in the URI, as in
   `s3://<bucket>/main/{variant}-{arch}.profdata`: a job replaces them with the variant of the
-  compilers it builds (`NoAsserts`, the only one built with a profile) and the architecture they
-  run on (`amd64` or `arm64`).
+  compilers it builds (`Asserts` or `NoAsserts`) and the architecture they run on (`amd64` or
+  `arm64`).
 
 The job logs the URI, the size and the SHA-256 of the profile it used. sccache is off for a build
 with a profile (and for an instrumented one): it does not look at the profile, which changes the
@@ -82,7 +82,8 @@ builds both on the same kind of runner. Where the profile was recorded does not 
    the workflow with `pgo_instrument_assertions` as well. The instrumented compilers are then
    built with assertions. They are still installed as the NoAsserts toolchain, because the
    Asserts compilers of a run build its SDKs and tools and so cannot be the instrumented ones.
-   `pgo: use` does not apply a profile to the Asserts compilers yet.
+   Without such a recording `pgo: use` still builds the Asserts compilers: the functions which
+   differ are compiled without counts, each with the hash mismatch warning.
 3. Merge the raw profiles with the `llvm-profdata` of the Asserts toolchain from the same
    installer. It is built from the same sources, so it reads their format, and it is not
    instrumented itself:
@@ -97,8 +98,8 @@ builds both on the same kind of runner. Where the profile was recorded does not 
    reach and users do: LLDB, or the code generators for other targets. When it was measured, the
    toolchain built with a sparse profile was about 10% larger and built the workload no faster,
    on ARM64 more slowly.
-4. Merge the profiles of the two host architectures into one file, again with `llvm-profdata
-   merge`.
+4. Merge the profiles of the host architectures and variants into one file, again with
+   `llvm-profdata merge`.
 5. Upload the result to the bucket and point `PGO_PROFILE_URI` (or `pgo_profile`) at it.
 
 The same file is applied to the compilers of both host architectures, which is why it has to hold
@@ -106,8 +107,8 @@ a recording from each. A profile identifies a function by its name and a hash of
 and the x64 and ARM64 builds of the compilers differ in that hash for about 3% of the functions,
 which hold about 15% of the counts. A profile recorded on one architecture alone leaves those
 functions without counts on the other. The merged file holds both records of such a function, and
-each build picks its own.
+each build picks its own. The two variants are told apart the same way.
 
-The alternative is a profile for each host architecture: skip step 4, upload the two, and name them
-with `{arch}` in the URI. When it was measured, the merged profile served each architecture as
-well as its own did.
+The alternative is a profile for each kind of compiler: skip step 4, upload them separately, and
+name them with `{variant}` and `{arch}` in the URI. When it was measured, a profile merged from
+the two host architectures served each as well as its own did.

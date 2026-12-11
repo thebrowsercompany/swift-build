@@ -89,7 +89,7 @@ on:
         required: false
 
       pgo:
-        description: 'PGO of the NoAsserts Stage2 compilers'
+        description: 'PGO of the Stage2 compilers'
         type: choice
         options:
           - none
@@ -159,7 +159,7 @@ on:
         required: false
 
       pgo:
-        description: 'Profile-guided optimization of the NoAsserts Stage2 compilers: `none`, `instrument` (they record a profile when run) or `use` (they are optimized with `pgo_profile`)'
+        description: 'Profile-guided optimization of the Stage2 compilers: `none`, `instrument` (the NoAsserts compilers record a profile when run) or `use` (the compilers of both variants are optimized with `pgo_profile`)'
         default: 'none'
         required: false
         type: string
@@ -2219,7 +2219,7 @@ jobs:
       # sccache role for the rest of the job, which does not use sccache when
       # it builds with a profile (see `enable-caching` below).
       - name: Authenticate to AWS for the PGO Profile
-        if: matrix.variant == 'NoAsserts' && inputs.pgo == 'use'
+        if: inputs.pgo == 'use'
         uses: aws-actions/configure-aws-credentials@ececac1a45f3b08a01d2dd070d28d111c5fe6722 # v4.1.0
         with:
           role-to-assume: ${{ vars.PGO_AWS_ARN }}
@@ -2229,7 +2229,7 @@ jobs:
           special-characters-workaround: 'true' # special characters in secrets can cause SignatureDoesNotMatch errors
 
       - name: Download PGO Profile
-        if: matrix.variant == 'NoAsserts' && inputs.pgo == 'use'
+        if: inputs.pgo == 'use'
         env:
           PGO_PROFILE_URI: ${{ inputs.pgo_profile || vars.PGO_PROFILE_URI }}
           PGO_VARIANT: ${{ matrix.variant }}
@@ -2246,13 +2246,15 @@ jobs:
           }
           Write-Host "PGO profile: $URI, $((Get-Item $Profile).Length) bytes, SHA256 $((Get-FileHash -Path $Profile -Algorithm SHA256).Hash)"
 
-      # Note: build.ps1 has no counterpart to this step. Only the compilers
-      # without assertions are instrumented or optimized: a profile matches the
-      # code which recorded it, and no other. C, C++ and Swift all use IR-level
-      # instrumentation, so that a binary which mixes them records one profile.
+      # Note: build.ps1 has no counterpart to this step. The compilers of both
+      # variants are optimized with a profile, which holds a record for each
+      # where a function differs between them. Only the NoAsserts compilers
+      # are instrumented: the Asserts compilers of a run build its SDKs and
+      # tools. C, C++ and Swift all use IR-level instrumentation, so that a
+      # binary which mixes them records one profile.
       - name: Setup PGO
         id: pgo
-        if: matrix.variant == 'NoAsserts' && (inputs.pgo == 'instrument' || inputs.pgo == 'use')
+        if: (matrix.variant == 'NoAsserts' && inputs.pgo == 'instrument') || inputs.pgo == 'use'
         env:
           PGO_MODE: ${{ inputs.pgo }}
         run: |
