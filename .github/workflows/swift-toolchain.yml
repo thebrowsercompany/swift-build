@@ -103,6 +103,12 @@ on:
         required: false
         type: string
 
+      pgo_instrument_assertions:
+        description: 'PGO instrument: build the instrumented compilers with assertions'
+        required: false
+        default: false
+        type: boolean
+
   workflow_call:
     inputs:
       # Source/Repository Configuration
@@ -162,6 +168,12 @@ on:
         description: 'S3 URI of the profile to optimize with when `pgo` is `use`. `{variant}` and `{arch}` in it stand for the variant and the host architecture of the compilers being built. If not provided, the `PGO_PROFILE_URI` variable is used'
         required: false
         type: string
+
+      pgo_instrument_assertions:
+        description: 'With `pgo: instrument`, build the instrumented compilers with assertions, for recording a profile of the Asserts compilers. They are still packaged as the NoAsserts toolchain'
+        default: false
+        required: false
+        type: boolean
 
       debug_info:
         description: 'Emit PDBs (Debug Info)'
@@ -323,10 +335,15 @@ jobs:
         env:
           INPUT_PGO: ${{ inputs.pgo || 'none' }}
           INPUT_PGO_PROFILE: ${{ inputs.pgo_profile || vars.PGO_PROFILE_URI }}
+          INPUT_PGO_INSTRUMENT_ASSERTIONS: ${{ inputs.pgo_instrument_assertions }}
           INPUT_PGO_AWS_ARN: ${{ vars.PGO_AWS_ARN }}
           INPUT_PGO_AWS_REGION: ${{ vars.PGO_AWS_REGION }}
           INPUT_CREATE_RELEASE: ${{ inputs.create_release }}
         run: |
+          if [[ "${INPUT_PGO_INSTRUMENT_ASSERTIONS}" == "true" && "${INPUT_PGO}" != "instrument" ]]; then
+            echo "::error::pgo_instrument_assertions only applies to pgo: instrument."
+            exit 1
+          fi
           case "${INPUT_PGO}" in
             none)
               ;;
@@ -2231,7 +2248,10 @@ jobs:
               'LLDB_PYTHON_DLL_RELATIVE_PATH' = "../../../../Python-${{ needs.context.outputs.python_version }}/usr/bin";
               'LLDB_TABLEGEN' = "${{ github.workspace }}/BinaryCache/BuildTools/bin/lldb-tblgen.exe";
               'LLVM_CONFIG_PATH' = "${{ github.workspace }}/BinaryCache/BuildTools/bin/llvm-config.exe";
-              'LLVM_ENABLE_ASSERTIONS' = ${{ matrix.variant == 'Asserts' && '"YES"' || '"NO"' }};
+              # The instrumented compilers are the NoAsserts ones even when they are to record
+              # a profile of compilers with assertions: the Asserts compilers of a run build
+              # its SDKs and tools.
+              'LLVM_ENABLE_ASSERTIONS' = ${{ (matrix.variant == 'Asserts' || (inputs.pgo == 'instrument' && inputs.pgo_instrument_assertions)) && '"YES"' || '"NO"' }};
               'LLVM_ENABLE_LLD' = "NO";
               'LLVM_ENABLE_LTO' = "OFF";
               'LLVM_EXTERNAL_SWIFT_SOURCE_DIR' = "${{ github.workspace }}/SourceCache/swift";
