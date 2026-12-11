@@ -4,6 +4,8 @@ description: |
   the standard library and SDK for a set of target platforms. The
   `build_android` input can be used to
   enable building the Android standard library and SDK as part of the toolchain.
+  The `pgo` input selects profile-guided optimization of the Stage2 compilers
+  (see `docs/ProfileGuidedOptimization.md`).
   This workflow is meant to mimic what the `utils\build.ps1` script does in the
   Swift repository.
   The main difference is that the GHA build (this workflow) splits the build
@@ -86,6 +88,21 @@ on:
         default: true
         required: false
 
+      pgo:
+        description: 'PGO of the NoAsserts Stage2 compilers'
+        type: choice
+        options:
+          - none
+          - instrument
+          - use
+        default: none
+        required: false
+
+      pgo_profile:
+        description: 'PGO Profile (S3 URI)'
+        required: false
+        type: string
+
   workflow_call:
     inputs:
       # Source/Repository Configuration
@@ -134,6 +151,17 @@ on:
         type: boolean
         default: true
         required: false
+
+      pgo:
+        description: 'Profile-guided optimization of the NoAsserts Stage2 compilers: `none`, `instrument` (they record a profile when run) or `use` (they are optimized with `pgo_profile`)'
+        default: 'none'
+        required: false
+        type: string
+
+      pgo_profile:
+        description: 'S3 URI of the profile to optimize with when `pgo` is `use`. If not provided, the `PGO_PROFILE_URI` variable is used'
+        required: false
+        type: string
 
       debug_info:
         description: 'Emit PDBs (Debug Info)'
@@ -290,6 +318,42 @@ jobs:
       python_lib_name: ${{ steps.context.outputs.python_lib_name }}
       python_download_locations: ${{ steps.context.outputs.python_download_locations }}
     steps:
+      - name: Validate PGO inputs
+        shell: bash
+        env:
+          INPUT_PGO: ${{ inputs.pgo || 'none' }}
+          INPUT_PGO_PROFILE: ${{ inputs.pgo_profile || vars.PGO_PROFILE_URI }}
+          INPUT_PGO_AWS_ARN: ${{ vars.PGO_AWS_ARN }}
+          INPUT_PGO_AWS_REGION: ${{ vars.PGO_AWS_REGION }}
+          INPUT_CREATE_RELEASE: ${{ inputs.create_release }}
+        run: |
+          case "${INPUT_PGO}" in
+            none)
+              ;;
+            instrument)
+              # Instrumented compilers are slow, and write a profile wherever
+              # they run.
+              if [[ "${INPUT_CREATE_RELEASE}" == "true" ]]; then
+                echo "::error::A toolchain with instrumented compilers (pgo: instrument) cannot be published as a release."
+                exit 1
+              fi
+              ;;
+            use)
+              if [[ "${INPUT_PGO_PROFILE}" != s3://* ]]; then
+                echo "::error::pgo: use needs the S3 URI of a profile, from the pgo_profile input or the PGO_PROFILE_URI variable."
+                exit 1
+              fi
+              if [[ -z "${INPUT_PGO_AWS_ARN}" || -z "${INPUT_PGO_AWS_REGION}" ]]; then
+                echo "::error::pgo: use needs the PGO_AWS_ARN and PGO_AWS_REGION variables: the role which may read the profile, and the region of its bucket."
+                exit 1
+              fi
+              ;;
+            *)
+              echo "::error::Unknown pgo mode '${INPUT_PGO}': expected none, instrument or use."
+              exit 1
+              ;;
+          esac
+
       - id: context
         name: Generate Build Context
         shell: bash
@@ -1920,6 +1984,14 @@ jobs:
         with:
           name: Windows-${{ matrix.arch }}-cdispatch
           path: ${{ github.workspace }}/BinaryCache/libdispatch-c
+      # Instrumented code needs the profile runtime, which the SDK build makes
+      # with the Stage1 compilers.
+      - name: Download Compiler Runtime
+        if: matrix.variant == 'NoAsserts' && inputs.pgo == 'instrument'
+        uses: thebrowsercompany/gha-download-tar-artifact@59992d91335d4ecba543c8535f7d07238e42125d # main
+        with:
+          name: Windows-${{ matrix.arch }}-compiler-runtime
+          path: ${{ github.workspace }}/BinaryCache/compiler-runtime
 
       - uses: actions/checkout@v4.2.2
         with:
@@ -2020,13 +2092,101 @@ jobs:
 
           Write-Output "link-jobs=${LinkJobs}" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
+      # The role is assumed with the workflow's OIDC token, as the sccache role
+      # is, so that no AWS key is stored. Its credentials replace those of the
+      # sccache role for the rest of the job, which does not use sccache when
+      # it builds with a profile (see `enable-caching` below).
+      - name: Authenticate to AWS for the PGO Profile
+        if: matrix.variant == 'NoAsserts' && inputs.pgo == 'use'
+        uses: aws-actions/configure-aws-credentials@ececac1a45f3b08a01d2dd070d28d111c5fe6722 # v4.1.0
+        with:
+          role-to-assume: ${{ vars.PGO_AWS_ARN }}
+          role-session-name: ToolchainCIPGOProfileAccess
+          aws-region: ${{ vars.PGO_AWS_REGION }}
+          unset-current-credentials: true
+          special-characters-workaround: 'true' # special characters in secrets can cause SignatureDoesNotMatch errors
+
+      - name: Download PGO Profile
+        if: matrix.variant == 'NoAsserts' && inputs.pgo == 'use'
+        env:
+          PGO_PROFILE_URI: ${{ inputs.pgo_profile || vars.PGO_PROFILE_URI }}
+        run: |
+          $Profile = "${{ github.workspace }}\BinaryCache\pgo\compilers.profdata"
+          New-Item -ItemType Directory -Path (Split-Path -Path $Profile -Parent) -Force | Out-Null
+          aws s3 cp $env:PGO_PROFILE_URI $Profile --no-progress
+          if ($LASTEXITCODE -ne 0) {
+            throw "Downloading the PGO profile failed with exit code $LASTEXITCODE."
+          }
+          Write-Host "PGO profile: $((Get-Item $Profile).Length) bytes, SHA256 $((Get-FileHash -Path $Profile -Algorithm SHA256).Hash)"
+
+      # Note: build.ps1 has no counterpart to this step. Only the compilers
+      # without assertions are instrumented or optimized: a profile matches the
+      # code which recorded it, and no other. C, C++ and Swift all use IR-level
+      # instrumentation, so that a binary which mixes them records one profile.
+      - name: Setup PGO
+        id: pgo
+        if: matrix.variant == 'NoAsserts' && (inputs.pgo == 'instrument' || inputs.pgo == 'use')
+        env:
+          PGO_MODE: ${{ inputs.pgo }}
+        run: |
+          switch ($env:PGO_MODE) {
+            "instrument" {
+              # Install the profile runtime where the Stage1 compilers look for
+              # it. CMake runs the linker itself for C and C++, so the linker
+              # has to be told where it is as well.
+              $Runtime = Get-Item -Path "${{ github.workspace }}\BinaryCache\compiler-runtime\Developer\Toolchains\*\usr\lib\clang\*\lib\${{ matrix.triple }}\clang_rt.profile.lib" | Select-Object -First 1
+              if (-not $Runtime) {
+                throw "The compiler runtime has no clang_rt.profile.lib for ${{ matrix.triple }}."
+              }
+              $LLVMVersionMajor = $Runtime.Directory.Parent.Parent.Name
+              $RuntimeDir = "${{ github.workspace }}\BinaryCache\stage1\Library\Developer\Toolchains\${{ needs.context.outputs.swift_version }}+Asserts\usr\lib\clang\$LLVMVersionMajor\lib\${{ matrix.triple }}"
+              New-Item -ItemType Directory -Path $RuntimeDir -Force | Out-Null
+              Copy-Item -Path $Runtime.FullName -Destination $RuntimeDir
+
+              # The second option is what LLVM's own instrumented build passes
+              # when LLVM is a shared library, so as not to run out of value
+              # profile nodes.
+              $CFlags = @("-fprofile-generate", "-Xclang", "-mllvm", "-Xclang", "-vp-counters-per-site=1.5")
+              $SwiftFlags = @("-ir-profile-generate")
+              $LinkerFlags = @("LINKER:/libpath:$RuntimeDir")
+            }
+            "use" {
+              $Profile = "${{ github.workspace }}\BinaryCache\pgo\compilers.profdata"
+              $CFlags = @("-fprofile-use=$Profile")
+              $SwiftFlags = @("-ir-profile-use=$Profile")
+              $LinkerFlags = @()
+            }
+          }
+
+          # The entries are spliced into the `cmake-defines` of the Configure
+          # step, which adds its own flags to them.
+          function Format-Flags([string[]] $Flags) {
+            "@(" + (($Flags | ForEach-Object { "'$_'" }) -join ", ") + ")"
+          }
+          $Defines = @(
+            "'CMAKE_C_FLAGS' = $(Format-Flags $CFlags);"
+            "'CMAKE_CXX_FLAGS' = $(Format-Flags $CFlags);"
+            "'CMAKE_Swift_FLAGS' = $(Format-Flags $SwiftFlags);"
+            # The compiler's own Swift modules are compiled by a custom command
+            # which takes its flags from here, not from CMAKE_Swift_FLAGS.
+            "'SWIFT_COMPILER_SOURCES_SDK_FLAGS' = '$($SwiftFlags -join ";")';"
+          )
+          if ($LinkerFlags) {
+            foreach ($Kind in @("EXE", "SHARED", "MODULE")) {
+              $Defines += "'CMAKE_${Kind}_LINKER_FLAGS' = $(Format-Flags $LinkerFlags);"
+            }
+          }
+          Write-Output "defines=$($Defines -join ' ')" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
       # build.ps1: Build-Compilers
       - name: Configure Stage2 Compiler
         uses: ./SourceCache/ci-build/.github/actions/configure-cmake-project
         with:
           project-name: Stage2 Compiler
           swift-version: ${{ needs.context.outputs.swift_version }}
-          enable-caching: ${{ inputs.use_host_toolchain }}
+          # sccache does not look at the profile, which changes the objects
+          # without changing the command lines.
+          enable-caching: ${{ inputs.use_host_toolchain && steps.pgo.outputs.defines == '' }}
           debug-info: ${{ fromJSON(needs.context.outputs.debug_info) }}
           build-arch: ${{ needs.context.outputs.build_arch }}
           os: Windows
@@ -2103,6 +2263,8 @@ jobs:
               'LLVM_VERSION_SUFFIX' = "";
               'LLVM_PARALLEL_LINK_JOBS' = "${{ steps.setup-context.outputs.link-jobs }}";
               'SWIFT_PARALLEL_LINK_JOBS' = "${{ steps.setup-context.outputs.link-jobs }}";
+
+              ${{ steps.pgo.outputs.defines }}
             }
 
       - name: Install Stage2 Compiler Distribution
