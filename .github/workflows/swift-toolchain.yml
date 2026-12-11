@@ -3852,7 +3852,7 @@ jobs:
           path: ${{ github.workspace }}/BuildRoot/Library
 
   package_build_tools:
-    needs: [context, windows_signing_context, stage2-compiler, macros, devtools]
+    needs: [context, windows_signing_context, stage2-compiler, macros, devtools, windows_sdk]
     name: Package Build Tools (${{ matrix.variant.name }}) (${{ matrix.host.arch }})
     runs-on: ${{ needs.context.outputs.default_build_runner }}
     env:
@@ -3932,6 +3932,38 @@ jobs:
           robocopy $Source $Destination /E /XC /XN /XO /NFL /NDL /NJH /NP
           if ($LASTEXITCODE -ge 8) {
             throw "Staging macros failed with exit code $LASTEXITCODE"
+          }
+          exit 0
+
+      # The compiler-runtime job in swift-sdk.yml builds compiler-rt (including
+      # the profile runtime) for each Windows target. Stage all of them, so that
+      # each host toolchain can link PGO and coverage builds for every target.
+      - name: Download Compiler Runtime (amd64)
+        uses: thebrowsercompany/gha-download-tar-artifact@59992d91335d4ecba543c8535f7d07238e42125d # main
+        with:
+          name: Windows-amd64-compiler-runtime
+          path: ${{ github.workspace }}/CompilerRuntimeStaging
+
+      - name: Download Compiler Runtime (arm64)
+        uses: thebrowsercompany/gha-download-tar-artifact@59992d91335d4ecba543c8535f7d07238e42125d # main
+        with:
+          name: Windows-arm64-compiler-runtime
+          path: ${{ github.workspace }}/CompilerRuntimeStaging
+
+      - name: Download Compiler Runtime (x86)
+        uses: thebrowsercompany/gha-download-tar-artifact@59992d91335d4ecba543c8535f7d07238e42125d # main
+        with:
+          name: Windows-x86-compiler-runtime
+          path: ${{ github.workspace }}/CompilerRuntimeStaging
+
+      - name: Stage compiler runtime into toolchain
+        run: |
+          $Source = "${{ github.workspace }}\CompilerRuntimeStaging\Developer\Toolchains\${{ needs.context.outputs.swift_version }}+Asserts"
+          $Destination = "${{ github.workspace }}\BuildRoot\Library\Developer\Toolchains\${{ needs.context.outputs.swift_version }}+${{ matrix.variant.name }}"
+
+          robocopy $Source $Destination /E /XC /XN /XO /NFL /NDL /NJH /NP
+          if ($LASTEXITCODE -ge 8) {
+            throw "Staging the compiler runtime failed with exit code $LASTEXITCODE"
           }
           exit 0
 
