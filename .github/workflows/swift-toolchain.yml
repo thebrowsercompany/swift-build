@@ -811,26 +811,6 @@ jobs:
           name: Windows-${{ needs.context.outputs.build_arch }}-stage1-compiler
           path: ${{ github.workspace }}/BinaryCache/stage1/Library
 
-      - name: Compute workspace hash
-        id: workspace_hash
-        run: |
-          $stringAsStream = [System.IO.MemoryStream]::new()
-          $writer = [System.IO.StreamWriter]::new($stringAsStream)
-          $writer.write("${{ github.workspace }}")
-          $writer.Flush()
-          $stringAsStream.Position = 0
-          $hash = (Get-FileHash -Algorithm SHA256 -InputStream $stringAsStream).Hash
-          echo "hash=$hash" >> $env:GITHUB_OUTPUT
-      - name: Setup sccache
-        uses: ./SourceCache/ci-build/.github/actions/setup-sccache
-        if: inputs.use_host_toolchain
-        with:
-          s3-bucket: ${{ vars.SCCACHE_S3_BUCKET }}
-          aws-region: ${{ vars.SCCACHE_AWS_REGION }}
-          aws-arn: ${{ vars.SCCACHE_AWS_ARN }}
-          disk-max-size: 100M
-          disk-cache-key: ${{ steps.workspace_hash.outputs.hash }}-Windows-${{ matrix.arch }}-sqlite
-
       - uses: actions/checkout@v4.2.2
         with:
           repository: swiftlang/swift-toolchain-sqlite
@@ -844,7 +824,7 @@ jobs:
         with:
           project-name: SQLite
           swift-version: ${{ needs.context.outputs.swift_version }}
-          enable-caching: ${{ inputs.use_host_toolchain }}
+          enable-caching: false
           debug-info: ${{ fromJSON(needs.context.outputs.debug_info) }}
           build-arch: ${{ needs.context.outputs.build_arch }}
           os: Windows
@@ -1142,26 +1122,6 @@ jobs:
         with:
           cmakeVersion: ${{ env.CMAKE_VERSION }}
 
-      - name: Compute workspace hash
-        id: workspace_hash
-        shell: pwsh
-        run: |
-          $stringAsStream = [System.IO.MemoryStream]::new()
-          $writer = [System.IO.StreamWriter]::new($stringAsStream)
-          $writer.write("${{ github.workspace }}")
-          $writer.Flush()
-          $stringAsStream.Position = 0
-          $hash = (Get-FileHash -Algorithm SHA256 -InputStream $stringAsStream).Hash
-          echo "hash=$hash" >> $env:GITHUB_OUTPUT
-      - name: Setup sccache
-        uses: ./SourceCache/ci-build/.github/actions/setup-sccache
-        if: inputs.use_host_toolchain
-        with:
-          s3-bucket: ${{ vars.SCCACHE_S3_BUCKET }}
-          aws-region: ${{ vars.SCCACHE_AWS_REGION }}
-          aws-arn: ${{ vars.SCCACHE_AWS_ARN }}
-          disk-max-size: 500M
-          disk-cache-key: ${{ steps.workspace_hash.outputs.hash }}-Windows-${{ needs.context.outputs.build_arch }}--early-swift-driver
       - uses: actions/checkout@v4.2.2
         with:
           repository: swiftlang/swift-llbuild
@@ -1204,7 +1164,7 @@ jobs:
         with:
           project-name: Compilers
           swift-version: ${{ needs.context.outputs.swift_version }}
-          enable-caching: ${{ inputs.use_host_toolchain }}
+          enable-caching: false
           debug-info: ${{ fromJSON(needs.context.outputs.debug_info) }}
           build-arch: ${{ needs.context.outputs.build_arch }}
           os: Windows
@@ -1869,27 +1829,6 @@ jobs:
         with:
           cmakeVersion: ${{ env.CMAKE_VERSION }}
 
-      - name: Compute workspace hash
-        id: workspace_hash
-        shell: pwsh
-        run: |
-          $stringAsStream = [System.IO.MemoryStream]::new()
-          $writer = [System.IO.StreamWriter]::new($stringAsStream)
-          $writer.write("${{ github.workspace }}")
-          $writer.Flush()
-          $stringAsStream.Position = 0
-          $hash = (Get-FileHash -Algorithm SHA256 -InputStream $stringAsStream).Hash
-          echo "hash=$hash" >> $env:GITHUB_OUTPUT
-      - name: Setup sccache
-        uses: ./SourceCache/ci-build/.github/actions/setup-sccache
-        if: inputs.use_host_toolchain
-        with:
-          s3-bucket: ${{ vars.SCCACHE_S3_BUCKET }}
-          aws-region: ${{ vars.SCCACHE_AWS_REGION }}
-          aws-arn: ${{ vars.SCCACHE_AWS_ARN }}
-          disk-max-size: 500M
-          disk-cache-key: ${{ steps.workspace_hash.outputs.hash }}-Windows-${{ matrix.arch }}-${{ matrix.variant }}-stage2-compiler
-
       - name: Download Stage1 Compiler
         uses: thebrowsercompany/gha-download-tar-artifact@59992d91335d4ecba543c8535f7d07238e42125d # main
         with:
@@ -2026,7 +1965,7 @@ jobs:
         with:
           project-name: Stage2 Compiler
           swift-version: ${{ needs.context.outputs.swift_version }}
-          enable-caching: ${{ inputs.use_host_toolchain }}
+          enable-caching: false
           debug-info: ${{ fromJSON(needs.context.outputs.debug_info) }}
           build-arch: ${{ needs.context.outputs.build_arch }}
           os: Windows
@@ -2390,7 +2329,7 @@ jobs:
         with: 
           project-name: swift-foundation-macros
           swift-version: ${{ needs.context.outputs.swift_version }}
-          enable-caching: true
+          enable-caching: false
           debug-info: ${{ fromJSON(needs.context.outputs.debug_info) }}
           build-arch: ${{ needs.context.outputs.build_arch }}
           os: Windows
@@ -2414,7 +2353,7 @@ jobs:
         with: 
           project-name: swift-testing-macros
           swift-version: ${{ needs.context.outputs.swift_version }}
-          enable-caching: true
+          enable-caching: false
           debug-info: ${{ fromJSON(needs.context.outputs.debug_info) }}
           build-arch: ${{ needs.context.outputs.build_arch }}
           os: Windows
@@ -2695,25 +2634,6 @@ jobs:
         with:
           cmakeVersion: ${{ env.CMAKE_VERSION }}
 
-      - name: Compute workspace hash
-        id: workspace_hash
-        run: |
-          $stringAsStream = [System.IO.MemoryStream]::new()
-          $writer = [System.IO.StreamWriter]::new($stringAsStream)
-          $writer.write("${{ github.workspace }}")
-          $writer.Flush()
-          $stringAsStream.Position = 0
-          $hash = (Get-FileHash -Algorithm SHA256 -InputStream $stringAsStream).Hash
-          echo "hash=$hash" >> $env:GITHUB_OUTPUT
-      - name: Setup sccache
-        uses: ./SourceCache/ci-build/.github/actions/setup-sccache
-        if: inputs.use_host_toolchain
-        with:
-          s3-bucket: ${{ vars.SCCACHE_S3_BUCKET }}
-          aws-region: ${{ vars.SCCACHE_AWS_REGION }}
-          aws-arn: ${{ vars.SCCACHE_AWS_ARN }}
-          disk-max-size: 100M
-          disk-cache-key: ${{ steps.workspace_hash.outputs.hash }}-Windows-${{ matrix.arch }}-devtools
       - uses: actions/download-artifact@v4
         with:
           name: Windows-${{ matrix.arch }}-sqlite-${{ needs.context.outputs.swift_toolchain_sqlite_version }}
@@ -2896,7 +2816,7 @@ jobs:
         with:
           project-name: swift-argument-parser
           swift-version: ${{ needs.context.outputs.swift_version }}
-          enable-caching: ${{ inputs.use_host_toolchain }}
+          enable-caching: false
           debug-info: ${{ fromJSON(needs.context.outputs.debug_info) }}
           build-arch: ${{ needs.context.outputs.build_arch }}
           os: Windows
@@ -2922,7 +2842,7 @@ jobs:
         with:
           project-name: swift-collections
           swift-version: ${{ needs.context.outputs.swift_version }}
-          enable-caching: ${{ inputs.use_host_toolchain }}
+          enable-caching: false
           debug-info: ${{ fromJSON(needs.context.outputs.debug_info) }}
           build-arch: ${{ needs.context.outputs.build_arch }}
           os: Windows
@@ -2947,7 +2867,7 @@ jobs:
         with:
           project-name: swift-asn1
           swift-version: ${{ needs.context.outputs.swift_version }}
-          enable-caching: ${{ inputs.use_host_toolchain }}
+          enable-caching: false
           debug-info: ${{ fromJSON(needs.context.outputs.debug_info) }}
           build-arch: ${{ needs.context.outputs.build_arch }}
           os: Windows
@@ -2970,7 +2890,7 @@ jobs:
         with:
           project-name: swift-crypto
           swift-version: ${{ needs.context.outputs.swift_version }}
-          enable-caching: ${{ inputs.use_host_toolchain }}
+          enable-caching: false
           debug-info: ${{ fromJSON(needs.context.outputs.debug_info) }}
           build-arch: ${{ needs.context.outputs.build_arch }}
           os: Windows
@@ -2998,7 +2918,7 @@ jobs:
         with:
           project-name: swift-llbuild
           swift-version: ${{ needs.context.outputs.swift_version }}
-          enable-caching: ${{ inputs.use_host_toolchain }}
+          enable-caching: false
           debug-info: ${{ fromJSON(needs.context.outputs.debug_info) }}
           build-arch: ${{ needs.context.outputs.build_arch }}
           os: Windows
@@ -3027,7 +2947,7 @@ jobs:
         with:
           project-name: swift-system
           swift-version: ${{ needs.context.outputs.swift_version }}
-          enable-caching: ${{ inputs.use_host_toolchain }}
+          enable-caching: false
           debug-info: ${{ fromJSON(needs.context.outputs.debug_info) }}
           build-arch: ${{ needs.context.outputs.build_arch }}
           os: Windows
@@ -3052,7 +2972,7 @@ jobs:
         with:
           project-name: swift-subprocess
           swift-version: ${{ needs.context.outputs.swift_version }}
-          enable-caching: ${{ inputs.use_host_toolchain }}
+          enable-caching: false
           debug-info: ${{ fromJSON(needs.context.outputs.debug_info) }}
           build-arch: ${{ needs.context.outputs.build_arch }}
           os: Windows
@@ -3078,7 +2998,7 @@ jobs:
         with:
           project-name: swift-tools-support-core
           swift-version: ${{ needs.context.outputs.swift_version }}
-          enable-caching: ${{ inputs.use_host_toolchain }}
+          enable-caching: false
           debug-info: ${{ fromJSON(needs.context.outputs.debug_info) }}
           build-arch: ${{ needs.context.outputs.build_arch }}
           os: Windows
@@ -3105,7 +3025,7 @@ jobs:
         with:
           project-name: swift-driver
           swift-version: ${{ needs.context.outputs.swift_version }}
-          enable-caching: ${{ inputs.use_host_toolchain }}
+          enable-caching: false
           debug-info: ${{ fromJSON(needs.context.outputs.debug_info) }}
           build-arch: ${{ needs.context.outputs.build_arch }}
           os: Windows
@@ -3137,7 +3057,7 @@ jobs:
         with:
           project-name: swift-certificates
           swift-version: ${{ needs.context.outputs.swift_version }}
-          enable-caching: ${{ inputs.use_host_toolchain }}
+          enable-caching: false
           debug-info: ${{ fromJSON(needs.context.outputs.debug_info) }}
           build-arch: ${{ needs.context.outputs.build_arch }}
           os: Windows
@@ -3162,7 +3082,7 @@ jobs:
         with:
           project-name: swift-tools-protocols
           swift-version: ${{ needs.context.outputs.swift_version }}
-          enable-caching: ${{ inputs.use_host_toolchain }}
+          enable-caching: false
           debug-info: ${{ fromJSON(needs.context.outputs.debug_info) }}
           build-arch: ${{ needs.context.outputs.build_arch }}
           os: Windows
@@ -3187,7 +3107,7 @@ jobs:
         with:
           project-name: swift-build
           swift-version: ${{ needs.context.outputs.swift_version }}
-          enable-caching: ${{ inputs.use_host_toolchain }}
+          enable-caching: false
           debug-info: ${{ fromJSON(needs.context.outputs.debug_info) }}
           build-arch: ${{ needs.context.outputs.build_arch }}
           os: Windows
@@ -3229,7 +3149,7 @@ jobs:
         with:
           project-name: swift-package-manager
           swift-version: ${{ needs.context.outputs.swift_version }}
-          enable-caching: ${{ inputs.use_host_toolchain }}
+          enable-caching: false
           debug-info: ${{ fromJSON(needs.context.outputs.debug_info) }}
           build-arch: ${{ needs.context.outputs.build_arch }}
           os: Windows
@@ -3270,7 +3190,7 @@ jobs:
         with:
           project-name: swift-markdown
           swift-version: ${{ needs.context.outputs.swift_version }}
-          enable-caching: ${{ inputs.use_host_toolchain }}
+          enable-caching: false
           debug-info: ${{ fromJSON(needs.context.outputs.debug_info) }}
           build-arch: ${{ needs.context.outputs.build_arch }}
           os: Windows
@@ -3297,7 +3217,7 @@ jobs:
         with:
           project-name: swift-format
           swift-version: ${{ needs.context.outputs.swift_version }}
-          enable-caching: ${{ inputs.use_host_toolchain }}
+          enable-caching: false
           debug-info: ${{ fromJSON(needs.context.outputs.debug_info) }}
           build-arch: ${{ needs.context.outputs.build_arch }}
           os: Windows
@@ -3326,7 +3246,7 @@ jobs:
         with:
           project-name: swift-lmdb
           swift-version: ${{ needs.context.outputs.swift_version }}
-          enable-caching: ${{ inputs.use_host_toolchain }}
+          enable-caching: false
           debug-info: ${{ fromJSON(needs.context.outputs.debug_info) }}
           build-arch: ${{ needs.context.outputs.build_arch }}
           os: Windows
@@ -3348,7 +3268,7 @@ jobs:
         with:
           project-name: indexstore-db
           swift-version: ${{ needs.context.outputs.swift_version }}
-          enable-caching: ${{ inputs.use_host_toolchain }}
+          enable-caching: false
           debug-info: ${{ fromJSON(needs.context.outputs.debug_info) }}
           build-arch: ${{ needs.context.outputs.build_arch }}
           os: Windows
@@ -3380,7 +3300,7 @@ jobs:
         with:
           project-name: sourcekit-lsp
           swift-version: ${{ needs.context.outputs.swift_version }}
-          enable-caching: ${{ inputs.use_host_toolchain }}
+          enable-caching: false
           debug-info: ${{ fromJSON(needs.context.outputs.debug_info) }}
           build-arch: ${{ needs.context.outputs.build_arch }}
           os: Windows
@@ -3417,7 +3337,7 @@ jobs:
         with:
           project-name: swift-docc-symbolkit
           swift-version: ${{ needs.context.outputs.swift_version }}
-          enable-caching: ${{ inputs.use_host_toolchain }}
+          enable-caching: false
           debug-info: ${{ fromJSON(needs.context.outputs.debug_info) }}
           build-arch: ${{ needs.context.outputs.build_arch }}
           os: Windows
@@ -3442,7 +3362,7 @@ jobs:
         with:
           project-name: swift-docc
           swift-version: ${{ needs.context.outputs.swift_version }}
-          enable-caching: ${{ inputs.use_host_toolchain }}
+          enable-caching: false
           debug-info: ${{ fromJSON(needs.context.outputs.debug_info) }}
           build-arch: ${{ needs.context.outputs.build_arch }}
           os: Windows
@@ -3701,25 +3621,6 @@ jobs:
         with:
           cmakeVersion: ${{ env.CMAKE_VERSION }}
 
-      - name: Compute workspace hash
-        id: workspace_hash
-        run: |
-          $stringAsStream = [System.IO.MemoryStream]::new()
-          $writer = [System.IO.StreamWriter]::new($stringAsStream)
-          $writer.write("${{ github.workspace }}")
-          $writer.Flush()
-          $stringAsStream.Position = 0
-          $hash = (Get-FileHash -Algorithm SHA256 -InputStream $stringAsStream).Hash
-          echo "hash=$hash" >> $env:GITHUB_OUTPUT
-      - name: Setup sccache
-        uses: ./SourceCache/ci-build/.github/actions/setup-sccache
-        if: inputs.use_host_toolchain
-        with:
-          s3-bucket: ${{ vars.SCCACHE_S3_BUCKET }}
-          aws-region: ${{ vars.SCCACHE_AWS_REGION }}
-          aws-arn: ${{ vars.SCCACHE_AWS_ARN }}
-          disk-max-size: 100M
-          disk-cache-key: ${{ steps.workspace_hash.outputs.hash }}-Windows-${{ matrix.arch }}-debugging-tools
       - name: Download swift-argument-parser
         uses: actions/download-artifact@v4
         with:
@@ -3817,7 +3718,7 @@ jobs:
         with:
           project-name: swift-inspect
           swift-version: ${{ needs.context.outputs.swift_version }}
-          enable-caching: ${{ inputs.use_host_toolchain }}
+          enable-caching: false
           debug-info: ${{ fromJSON(needs.context.outputs.debug_info) }}
           build-arch: ${{ needs.context.outputs.build_arch }}
           os: Windows
@@ -6527,26 +6428,6 @@ jobs:
           name: Windows-${{ needs.context.outputs.build_arch }}-shared-runtime
           path: ${{ github.workspace }}/BinaryCache/BuildRuntime
 
-      - name: Compute workspace hash
-        id: workspace_hash
-        shell: pwsh
-        run: |
-          $stringAsStream = [System.IO.MemoryStream]::new()
-          $writer = [System.IO.StreamWriter]::new($stringAsStream)
-          $writer.write("${{ github.workspace }}")
-          $writer.Flush()
-          $stringAsStream.Position = 0
-          $hash = (Get-FileHash -Algorithm SHA256 -InputStream $stringAsStream).Hash
-          echo "hash=$hash" >> $env:GITHUB_OUTPUT
-      - name: Setup sccache
-        uses: ./SourceCache/ci-build/.github/actions/setup-sccache
-        if: inputs.use_host_toolchain
-        with:
-          s3-bucket: ${{ vars.SCCACHE_S3_BUCKET }}
-          aws-region: ${{ vars.SCCACHE_AWS_REGION }}
-          aws-arn: ${{ vars.SCCACHE_AWS_ARN }}
-          disk-max-size: 500M
-          disk-cache-key: ${{ steps.workspace_hash.outputs.hash }}-Windows-${{ needs.context.outputs.build_arch }}-Asserts-compilers
       - uses: thebrowsercompany/gha-download-tar-artifact@59992d91335d4ecba543c8535f7d07238e42125d # main
         with:
           name: Windows-${{ needs.context.outputs.build_arch }}-build-tools
@@ -6684,7 +6565,7 @@ jobs:
         with:
           project-name: Compilers
           swift-version: ${{ needs.context.outputs.swift_version }}
-          enable-caching: ${{ inputs.use_host_toolchain }}
+          enable-caching: false
           debug-info: ${{ fromJSON(needs.context.outputs.debug_info) }}
           build-arch: ${{ needs.context.outputs.build_arch }}
           os: Windows
