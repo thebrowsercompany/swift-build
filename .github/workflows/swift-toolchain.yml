@@ -4,6 +4,9 @@ description: |
   the standard library and SDK for a set of target platforms. The
   `build_android` input can be used to
   enable building the Android standard library and SDK as part of the toolchain.
+  The Stage2 compilers are optimized with a profile when the `PGO_PROFILE_URI`
+  variable names one, and a second, instrumented set of them is built for
+  recording that profile (see `docs/ProfileGuidedOptimization.md`).
   This workflow is meant to mimic what the `utils\build.ps1` script does in the
   Swift repository.
   The main difference is that the GHA build (this workflow) splits the build
@@ -289,7 +292,35 @@ jobs:
       build_matrix: ${{ steps.setup-matrix.outputs.build_matrix }}
       host_matrix: ${{ steps.setup-matrix.outputs.host_matrix }}
       compilers_matrix: ${{ steps.setup-matrix.outputs.compilers_matrix }}
+      instrumented_host_matrix: ${{ steps.setup-matrix.outputs.instrumented_host_matrix }}
+      instrumented_compilers_matrix: ${{ steps.setup-matrix.outputs.instrumented_compilers_matrix }}
     steps:
+      - name: Validate PGO variables
+        if: vars.PGO_PROFILE_URI != ''
+        shell: bash
+        env:
+          PGO_PROFILE_URI: ${{ vars.PGO_PROFILE_URI }}
+          PGO_AWS_ARN: ${{ vars.PGO_AWS_ARN }}
+          PGO_AWS_REGION: ${{ vars.PGO_AWS_REGION }}
+        run: |
+          if [[ "${PGO_PROFILE_URI}" != s3://* ]]; then
+            echo "::error::The PGO_PROFILE_URI variable has to be the S3 URI of a profile: ${PGO_PROFILE_URI}"
+            exit 1
+          fi
+          # A misspelt placeholder would otherwise only show when the Stage2
+          # compiler job fails to download the profile.
+          REST="${PGO_PROFILE_URI//\{version\}/}"
+          REST="${REST//\{variant\}/}"
+          REST="${REST//\{arch\}/}"
+          if [[ "${REST}" == *[{}]* ]]; then
+            echo "::error::The URI of the profile may contain {version}, {variant} and {arch}, and no other braces: ${PGO_PROFILE_URI}"
+            exit 1
+          fi
+          if [[ -z "${PGO_AWS_ARN}" || -z "${PGO_AWS_REGION}" ]]; then
+            echo "::error::PGO_PROFILE_URI needs the PGO_AWS_ARN and PGO_AWS_REGION variables: the role which may read the profile, and the region of its bucket."
+            exit 1
+          fi
+
       - id: context
         name: Generate Build Context
         shell: bash
@@ -541,11 +572,20 @@ jobs:
               ]
             }
           ' <<< "${WINDOWS_HOST_MATRIX}")
+          # The instrumented jobs build the same, with `instrumented` set.
+          WINDOWS_INSTRUMENTED_HOST_MATRIX=$(jq -c '
+            { "include": [ .include[] | . + {"instrumented": true} ] }
+          ' <<< "${WINDOWS_HOST_MATRIX}")
+          WINDOWS_INSTRUMENTED_COMPILERS_MATRIX=$(jq -c '
+            { "include": [ .include[] | . + {"instrumented": true} ] }
+          ' <<< "${WINDOWS_COMPILERS_MATRIX}")
 
           {
             echo "host_matrix=$(jq -r -c '.' <<< "${WINDOWS_HOST_MATRIX}")"
             echo "build_matrix=${WINDOWS_BUILD_MATRIX}"
             echo "compilers_matrix=${WINDOWS_COMPILERS_MATRIX}"
+            echo "instrumented_host_matrix=${WINDOWS_INSTRUMENTED_HOST_MATRIX}"
+            echo "instrumented_compilers_matrix=${WINDOWS_INSTRUMENTED_COMPILERS_MATRIX}"
           } >> "${GITHUB_OUTPUT}"
 
   windows_signing_context:
@@ -1899,7 +1939,7 @@ jobs:
 
     name: ${{ matrix.os }} ${{ matrix.arch }} ${{ matrix.variant }} Stage2 Compiler
 
-    steps:
+    steps: &stage2-compiler-steps
       - uses: actions/checkout@v4.2.2
         with:
           ref: ${{ needs.context.outputs.ci_build_revision }}
@@ -1945,6 +1985,14 @@ jobs:
         with:
           name: ${{ matrix.os }}-${{ matrix.arch }}-cdispatch
           path: ${{ github.workspace }}/BinaryCache/libdispatch-c
+      # Instrumented code needs the profile runtime, which the SDK build makes
+      # with the Stage1 compilers.
+      - name: Download Compiler Runtime
+        if: ${{ matrix.instrumented }}
+        uses: thebrowsercompany/gha-download-tar-artifact@59992d91335d4ecba543c8535f7d07238e42125d # main
+        with:
+          name: Windows-${{ matrix.arch }}-compiler-runtime
+          path: ${{ github.workspace }}/BinaryCache/compiler-runtime
 
       - uses: actions/checkout@v4.2.2
         with:
@@ -2042,7 +2090,7 @@ jobs:
 
           $RamBytes = (Get-CimInstance -ClassName Win32_ComputerSystem).TotalPhysicalMemory
           $RamGB = [math]::Round($RamBytes / 1GB)
-          $LinkJobs = if ("${{ fromJSON(needs.context.outputs.debug_info) }}" -eq "true") {
+          $LinkJobs = if ("${{ fromJSON(needs.context.outputs.debug_info) && !matrix.instrumented }}" -eq "true") {
             2
           } else {
             [math]::Max(2, [math]::Floor($RamGB / 24))
@@ -2056,6 +2104,155 @@ jobs:
           "@
           Write-Output $Context | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
+      # The role is assumed with the workflow's OIDC token, as the sccache role
+      # is in the jobs which use sccache, so that no AWS key is stored.
+      - name: Authenticate to AWS for the PGO Profile
+        if: ${{ vars.PGO_PROFILE_URI != '' && !matrix.instrumented }}
+        uses: aws-actions/configure-aws-credentials@ececac1a45f3b08a01d2dd070d28d111c5fe6722 # v4.1.0
+        with:
+          role-to-assume: ${{ vars.PGO_AWS_ARN }}
+          role-session-name: ToolchainCIPGOProfileAccess
+          aws-region: ${{ vars.PGO_AWS_REGION }}
+          special-characters-workaround: 'true' # special characters in secrets can cause SignatureDoesNotMatch errors
+
+      - name: Download PGO Profile
+        id: pgo-profile
+        if: ${{ vars.PGO_PROFILE_URI != '' && !matrix.instrumented }}
+        env:
+          PGO_PROFILE_URI: ${{ vars.PGO_PROFILE_URI }}
+          PGO_VERSION: ${{ needs.context.outputs.swift_version }}
+          PGO_VARIANT: ${{ matrix.variant }}
+          PGO_ARCH: ${{ matrix.arch }}
+          # The AWS CLI retries requests which fail for a passing reason, with
+          # exponential backoff, as the symbol upload does.
+          AWS_RETRY_MODE: standard
+          AWS_MAX_ATTEMPTS: '10'
+        run: |
+          # One profile can serve every kind of compiler, or the URI can name
+          # one for each with these placeholders.
+          $URI = $env:PGO_PROFILE_URI.Replace("{version}", $env:PGO_VERSION).Replace("{variant}", $env:PGO_VARIANT).Replace("{arch}", $env:PGO_ARCH)
+
+          $Profile = "${{ github.workspace }}\BinaryCache\pgo\compilers.profdata"
+          New-Item -ItemType Directory -Path (Split-Path -Path $Profile -Parent) -Force | Out-Null
+
+          # `aws s3 ls` exits with 1 when nothing matches, and with 253 to 255
+          # when it cannot ask.
+          $Listing = aws s3 ls $URI
+          if ($LASTEXITCODE -gt 1) {
+            throw "Looking for the PGO profile $URI failed with exit code $LASTEXITCODE."
+          }
+          # A version has no profile until one was recorded with its first
+          # instrumented compilers: build without one until then.
+          $Entry = $Listing | Where-Object { ($_ -split '\s+')[-1] -eq (Split-Path -Path $URI -Leaf) }
+          if (-not $Entry) {
+            Write-Host "::warning::There is no PGO profile at ${URI}: these compilers are built without one."
+            exit 0
+          }
+
+          aws s3 cp $URI $Profile --no-progress
+          if ($LASTEXITCODE -ne 0) {
+            throw "Downloading the PGO profile $URI failed with exit code $LASTEXITCODE."
+          }
+          # Rather than trust the exit code alone, compare the size with the
+          # listing's.
+          $Size = [long](($Entry.Trim() -split '\s+')[2])
+          if (-not (Test-Path $Profile) -or (Get-Item $Profile).Length -ne $Size) {
+            throw "The PGO profile $URI was not downloaded whole: $Size bytes were expected."
+          }
+          Write-Host "PGO profile: $URI, $((Get-Item $Profile).Length) bytes, SHA256 $((Get-FileHash -Path $Profile -Algorithm SHA256).Hash)"
+          Write-Output "available=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      # Note: build.ps1 has no counterpart to this step. The compilers which
+      # are released are optimized with the profile, the instrumented ones
+      # record one when they run. C, C++ and Swift all use IR-level
+      # instrumentation, so that a binary which mixes them records one profile.
+      - name: Setup PGO
+        id: pgo
+        if: ${{ matrix.instrumented || steps.pgo-profile.outputs.available == 'true' }}
+        env:
+          PGO_MODE: ${{ matrix.instrumented && 'instrument' || 'use' }}
+        run: |
+          switch ($env:PGO_MODE) {
+            "instrument" {
+              # Install the profile runtime where the Stage1 compilers look for
+              # it. CMake runs the linker itself for C and C++, so the linker
+              # has to be told where it is as well.
+              $Runtime = Get-Item -Path "${{ github.workspace }}\BinaryCache\compiler-runtime\Developer\Toolchains\*\usr\lib\clang\*\lib\${{ matrix.triple }}\clang_rt.profile.lib" | Select-Object -First 1
+              if (-not $Runtime) {
+                throw "The compiler runtime has no clang_rt.profile.lib for ${{ matrix.triple }}."
+              }
+              $LLVMVersionMajor = $Runtime.Directory.Parent.Parent.Name
+              $RuntimeDir = "${{ github.workspace }}\BinaryCache\stage1\Library\Developer\Toolchains\${{ needs.context.outputs.swift_version }}+Asserts\usr\lib\clang\$LLVMVersionMajor\lib\${{ matrix.triple }}"
+              New-Item -ItemType Directory -Path $RuntimeDir -Force | Out-Null
+              Copy-Item -Path $Runtime.FullName -Destination $RuntimeDir
+
+              # The second option is what LLVM's own instrumented build passes
+              # when LLVM is a shared library, so as not to run out of value
+              # profile nodes.
+              $CFlags = @("-fprofile-generate", "-Xclang", "-mllvm", "-Xclang", "-vp-counters-per-site=1.5")
+              $SwiftFlags = @("-ir-profile-generate")
+              $LinkerFlags = @("LINKER:/libpath:$RuntimeDir")
+
+              # What a recording never runs is not built here: LLDB, clangd
+              # and sourcekitd, which the instrumented installer takes from
+              # the released debugging and IDE tools, and the tools which its
+              # build and developer tools packages take from the released
+              # compilers. A profile has no records of a binary which never
+              # ran, so leaving them out does not change it.
+              $CacheScript = "${{ github.workspace }}\BinaryCache\pgo\${{ matrix.os }}-${{ matrix.cpu }}-instrumented.cmake"
+              New-Item -ItemType Directory -Path (Split-Path -Path $CacheScript -Parent) -Force | Out-Null
+              $SourceCacheScript = cygpath -m "${{ github.workspace }}/SourceCache/swift/cmake/caches/${{ matrix.os }}-${{ matrix.cpu }}.cmake"
+              # Of the tools of LLVM, clang and lld, a recording runs only
+              # clang, lld, llvm-ar (also as llvm-lib, llvm-ranlib and
+              # llvm-dlltool) and llvm-rc.
+              $Unneeded = @(
+                "clangd", "sourcekit-inproc", "static-mirror-lib",
+                "cache-build-session", "clang-format", "clang-scan-deps", "clang-tidy",
+                "IndexStore", "libclang", "libclang-headers", "LTO",
+                "swift-remote-mirror", "swift-remote-mirror-headers", "tools",
+                "addr2line", "c++filt", "dsymutil", "dwp", "nm", "objcopy", "objdump", "readelf", "size", "strings",
+                "llvm-cov", "llvm-cvtres", "llvm-cxxfilt", "llvm-dwarfdump", "llvm-dwp", "llvm-lipo", "llvm-ml",
+                "llvm-mt", "llvm-nm", "llvm-objcopy", "llvm-objdump", "llvm-pdbutil", "llvm-profdata",
+                "llvm-readelf", "llvm-readobj", "llvm-size", "llvm-strings", "llvm-strip", "llvm-symbolizer",
+                "llvm-undname"
+              )
+              Set-Content -Path $CacheScript -Encoding utf8 -Value @(
+                "include(`"$SourceCacheScript`")"
+                "list(REMOVE_ITEM LLVM_ENABLE_PROJECTS clang-tools-extra lldb)"
+                "list(REMOVE_ITEM LLVM_DISTRIBUTION_COMPONENTS `${LLDB_TOOLS} $($Unneeded -join ' '))"
+                "set(LLVM_ENABLE_PROJECTS `"`${LLVM_ENABLE_PROJECTS}`" CACHE STRING `"`" FORCE)"
+                "set(LLVM_DISTRIBUTION_COMPONENTS `"`${LLVM_DISTRIBUTION_COMPONENTS}`" CACHE STRING `"`" FORCE)"
+              )
+              Write-Output "cache-script=$CacheScript" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+            }
+            "use" {
+              $Profile = "${{ github.workspace }}\BinaryCache\pgo\compilers.profdata"
+              $CFlags = @("-fprofile-use=$Profile")
+              $SwiftFlags = @("-ir-profile-use=$Profile")
+              $LinkerFlags = @()
+            }
+          }
+
+          # The entries are spliced into the `cmake-defines` of the Configure
+          # step, which adds its own flags to them.
+          function Format-Flags([string[]] $Flags) {
+            "@(" + (($Flags | ForEach-Object { "'$_'" }) -join ", ") + ")"
+          }
+          $Defines = @(
+            "'CMAKE_C_FLAGS' = $(Format-Flags $CFlags);"
+            "'CMAKE_CXX_FLAGS' = $(Format-Flags $CFlags);"
+            "'CMAKE_Swift_FLAGS' = $(Format-Flags $SwiftFlags);"
+            # The compiler's own Swift modules are compiled by a custom command
+            # which takes its flags from here, not from CMAKE_Swift_FLAGS.
+            "'SWIFT_COMPILER_SOURCES_SDK_FLAGS' = '$($SwiftFlags -join ";")';"
+          )
+          if ($LinkerFlags) {
+            foreach ($Kind in @("EXE", "SHARED", "MODULE")) {
+              $Defines += "'CMAKE_${Kind}_LINKER_FLAGS' = $(Format-Flags $LinkerFlags);"
+            }
+          }
+          Write-Output "defines=$($Defines -join ' ')" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
       # build.ps1: Build-Compilers
       - name: Configure Stage2 Compiler
         uses: ./SourceCache/ci-build/.github/actions/configure-cmake-project
@@ -2063,7 +2260,8 @@ jobs:
           project-name: Stage2 Compiler
           swift-version: ${{ needs.context.outputs.swift_version }}
           enable-caching: false
-          debug-info: ${{ fromJSON(needs.context.outputs.debug_info) }}
+          # Nobody debugs the instrumented compilers.
+          debug-info: ${{ fromJSON(needs.context.outputs.debug_info) && !matrix.instrumented }}
           build-arch: ${{ needs.context.outputs.build_arch }}
           os: ${{ matrix.os }}
           arch: ${{ matrix.arch }}
@@ -2074,7 +2272,7 @@ jobs:
           c-compiler: 'Stage1.C'
           cxx-compiler: 'Stage1.CXX'
           swift-compiler: 'Stage1.Swift'
-          cache-script: ${{ github.workspace }}/SourceCache/swift/cmake/caches/${{ matrix.os }}-${{ matrix.cpu }}.cmake
+          cache-script: ${{ steps.pgo.outputs.cache-script || format('{0}/SourceCache/swift/cmake/caches/{1}-{2}.cmake', github.workspace, matrix.os, matrix.cpu) }}
           cmake-defines: |
             @{
               'SWIFT_BUILD_DYNAMIC_SDK_OVERLAY' = "NO";
@@ -2139,6 +2337,8 @@ jobs:
               'LLVM_VERSION_SUFFIX' = "";
               'LLVM_PARALLEL_LINK_JOBS' = "${{ steps.setup-context.outputs.link-jobs }}";
               'SWIFT_PARALLEL_LINK_JOBS' = "${{ steps.setup-context.outputs.link-jobs }}";
+
+              ${{ steps.pgo.outputs.defines }}
             }
 
       - name: Install Stage2 Compiler Distribution
@@ -2161,10 +2361,13 @@ jobs:
       - name: Upload Stage2 Compiler
         uses: thebrowsercompany/gha-upload-tar-artifact@e18c33b1cd416d0d96a91dc6dce06219f98e4e27 # main
         with:
-          name: ${{ matrix.os }}-${{ matrix.arch }}-${{ matrix.variant }}-compilers
+          name: ${{ matrix.os }}-${{ matrix.arch }}-${{ matrix.variant }}-compilers${{ matrix.instrumented && '-instrumented' || '' }}
           path: ${{ github.workspace }}/BinaryCache/stage2/Library
 
+      # The macros and developer tools link the swift-syntax libraries of the
+      # compilers which are released.
       - name: Extract Stage2 SwiftSyntax
+        if: ${{ !matrix.instrumented }}
         run: |
           $SwiftSyntaxRoot = "${{ github.workspace }}/BinaryCache/stage2/swift-syntax"
           $SwiftSyntaxHostLib = "$SwiftSyntaxRoot/lib/swift/host"
@@ -2183,13 +2386,14 @@ jobs:
           Copy-Item -Path $Module -Destination $ModulesDir
 
       - name: Upload Stage2 SwiftSyntax
+        if: ${{ !matrix.instrumented }}
         uses: thebrowsercompany/gha-upload-tar-artifact@e18c33b1cd416d0d96a91dc6dce06219f98e4e27 # main
         with:
           name: ${{ matrix.os }}-${{ matrix.arch }}-${{ matrix.variant }}-swift-syntax
           path: ${{ github.workspace }}/BinaryCache/stage2/swift-syntax
 
       - name: Upload files for symbol publishing
-        if: ${{ fromJSON(needs.context.outputs.debug_info) }}
+        if: ${{ fromJSON(needs.context.outputs.debug_info) && !matrix.instrumented }}
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.os }}-${{ matrix.arch }}-${{ matrix.variant }}-compiler-symbols
@@ -2199,6 +2403,22 @@ jobs:
             ${{ github.workspace }}/BinaryCache/stage2/build/**/*.exe
           compression-level: 1
           if-no-files-found: warn
+
+  # The compilers of stage2-compiler once more, instrumented, built by the
+  # same steps. They go into an installer of their own, with which a profile
+  # is recorded (see docs/ProfileGuidedOptimization.md). Nothing which is
+  # released needs these jobs, so their failure does not fail the run and the
+  # release does not wait for them.
+  stage2-compiler-instrumented:
+    needs: [context, stage1-compiler, windows_sdk, stage2-libxml2, build_tools, cmark_gfm, early_swift_driver]
+    runs-on: ${{ needs.context.outputs.compilers_build_runner }}
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.context.outputs.instrumented_compilers_matrix) }}
+    name: ${{ matrix.os }} ${{ matrix.arch }} ${{ matrix.variant }} Stage2 Compiler (instrumented)
+
+    steps: *stage2-compiler-steps
 
   stage2-compiler-symbols-azure:
     name: Publish stage2-compiler symbols to Azure
@@ -3787,7 +4007,9 @@ jobs:
           - name: NoAsserts
             package: noasserts
 
-    steps:
+        instrumented: [false]
+
+    steps: &package_build_tools-steps
       - name: Select signing mode
         if: fromJSON(needs.context.outputs.signed)
         id: signing_mode
@@ -3819,8 +4041,27 @@ jobs:
       - name: Download Compilers (${{ matrix.variant.name }})
         uses: thebrowsercompany/gha-download-tar-artifact@59992d91335d4ecba543c8535f7d07238e42125d # main
         with:
-          name: Windows-${{ matrix.host.arch }}-${{ matrix.variant.name }}-compilers
+          name: Windows-${{ matrix.host.arch }}-${{ matrix.variant.name }}-compilers${{ matrix.instrumented && '-instrumented' || '' }}
           path: ${{ github.workspace }}/BuildRoot/Library
+
+      # The instrumented compilers are built without the tools which a
+      # recording never runs. The package takes them from the released
+      # compilers: only files which are missing are copied.
+      - name: Download Released Compilers (${{ matrix.variant.name }})
+        if: ${{ matrix.instrumented }}
+        uses: thebrowsercompany/gha-download-tar-artifact@59992d91335d4ecba543c8535f7d07238e42125d # main
+        with:
+          name: Windows-${{ matrix.host.arch }}-${{ matrix.variant.name }}-compilers
+          path: ${{ github.workspace }}/ReleasedCompilers/Library
+
+      - name: Complete instrumented compilers
+        if: ${{ matrix.instrumented }}
+        run: |
+          robocopy "${{ github.workspace }}\ReleasedCompilers\Library" "${{ github.workspace }}\BuildRoot\Library" /E /XC /XN /XO /NFL /NDL /NJH /NP
+          if ($LASTEXITCODE -ge 8) {
+            throw "Completing the instrumented compilers failed with exit code $LASTEXITCODE"
+          }
+          exit 0
 
       - name: Download Developer Tools
         uses: actions/download-artifact@v4
@@ -4121,7 +4362,7 @@ jobs:
               -p:LLVMVersion=23 `
               ${{ github.workspace }}/SourceCache/swift-installer-scripts/platforms/Windows/bld/${{ matrix.variant.package }}/bld.${{ matrix.variant.package }}.wixproj
 
-      - if: ${{ inputs.create_release }}
+      - if: ${{ inputs.create_release && !matrix.instrumented }}
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
@@ -4131,10 +4372,33 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           if-no-files-found: error
-          name: Windows-${{ matrix.host.arch }}-bld-${{ matrix.variant.package }}-msi
+          name: Windows-${{ matrix.host.arch }}-bld-${{ matrix.variant.package }}-msi${{ matrix.instrumented && '-instrumented' || '' }}
           path: |
             ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.host.arch }}/bld.${{ matrix.variant.package }}.msi
             ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.host.arch }}/bld.${{ matrix.variant.package }}.cab
+
+  package_build_tools_instrumented:
+    needs: [context, windows_signing_context, stage2-compiler, stage2-compiler-instrumented, macros, devtools, windows_sdk]
+    name: Package Build Tools (${{ matrix.variant.name }}) (${{ matrix.host.arch }}) (instrumented)
+    runs-on: ${{ needs.context.outputs.default_build_runner }}
+    continue-on-error: true
+    env:
+      WINDOWS_SXS_PUBLIC_KEY_TOKEN: ${{ needs.windows_signing_context.outputs.public_key_token }}
+
+    strategy:
+      fail-fast: false
+
+      matrix:
+        host: ${{ fromJSON(needs.context.outputs.host_matrix).include }}
+        variant:
+          - name: Asserts
+            package: asserts
+          - name: NoAsserts
+            package: noasserts
+
+        instrumented: [true]
+
+    steps: *package_build_tools-steps
 
   package_developer_tools:
     needs: [context, windows_signing_context, stage2-compiler, devtools]
@@ -4148,7 +4412,7 @@ jobs:
 
       matrix: ${{ fromJSON(needs.context.outputs.host_matrix) }}
 
-    steps:
+    steps: &package_developer_tools-steps
       - name: Select signing mode
         if: fromJSON(needs.context.outputs.signed)
         id: signing_mode
@@ -4182,14 +4446,40 @@ jobs:
       - name: Download Compilers (Asserts)
         uses: thebrowsercompany/gha-download-tar-artifact@59992d91335d4ecba543c8535f7d07238e42125d # main
         with:
-          name: Windows-${{ matrix.arch }}-Asserts-compilers
+          name: Windows-${{ matrix.arch }}-Asserts-compilers${{ matrix.instrumented && '-instrumented' || '' }}
           path: ${{ github.workspace }}/BuildRoot/Library
 
       - name: Download Compilers (NoAsserts)
         uses: thebrowsercompany/gha-download-tar-artifact@59992d91335d4ecba543c8535f7d07238e42125d # main
         with:
-          name: Windows-${{ matrix.arch }}-NoAsserts-compilers
+          name: Windows-${{ matrix.arch }}-NoAsserts-compilers${{ matrix.instrumented && '-instrumented' || '' }}
           path: ${{ github.workspace }}/BuildRoot/Library
+
+      # The instrumented compilers are built without the tools which a
+      # recording never runs. The packages take them from the released
+      # compilers: only files which are missing are copied.
+      - name: Download Released Compilers (Asserts)
+        if: ${{ matrix.instrumented }}
+        uses: thebrowsercompany/gha-download-tar-artifact@59992d91335d4ecba543c8535f7d07238e42125d # main
+        with:
+          name: Windows-${{ matrix.arch }}-Asserts-compilers
+          path: ${{ github.workspace }}/ReleasedCompilers/Library
+
+      - name: Download Released Compilers (NoAsserts)
+        if: ${{ matrix.instrumented }}
+        uses: thebrowsercompany/gha-download-tar-artifact@59992d91335d4ecba543c8535f7d07238e42125d # main
+        with:
+          name: Windows-${{ matrix.arch }}-NoAsserts-compilers
+          path: ${{ github.workspace }}/ReleasedCompilers/Library
+
+      - name: Complete instrumented compilers
+        if: ${{ matrix.instrumented }}
+        run: |
+          robocopy "${{ github.workspace }}\ReleasedCompilers\Library" "${{ github.workspace }}\BuildRoot\Library" /E /XC /XN /XO /NFL /NDL /NJH /NP
+          if ($LASTEXITCODE -ge 8) {
+            throw "Completing the instrumented compilers failed with exit code $LASTEXITCODE"
+          }
+          exit 0
 
       - name: Download Developer Tools
         uses: actions/download-artifact@v4
@@ -4416,6 +4706,7 @@ jobs:
               ${{ github.workspace }}/SourceCache/swift-installer-scripts/platforms/Windows/cli/noasserts/cli.noasserts.wixproj
 
       - name: Package IDE Tools (Asserts)
+        if: ${{ !matrix.instrumented }}
         env:
           AZURE_KEY_VAULT_URI: ${{ steps.signing_mode.outputs.azure_vault == 'true' && secrets.AZURE_KEY_VAULT_URI || '' }}
           AZURE_KEY_VAULT_CERTIFICATE_NAME: ${{ steps.signing_mode.outputs.azure_vault == 'true' && secrets.AZURE_KEY_VAULT_CERTIFICATE_NAME || '' }}
@@ -4434,6 +4725,7 @@ jobs:
               ${{ github.workspace }}/SourceCache/swift-installer-scripts/platforms/Windows/ide/asserts/ide.asserts.wixproj
 
       - name: Package IDE Tools (NoAsserts)
+        if: ${{ !matrix.instrumented }}
         env:
           AZURE_KEY_VAULT_URI: ${{ steps.signing_mode.outputs.azure_vault == 'true' && secrets.AZURE_KEY_VAULT_URI || '' }}
           AZURE_KEY_VAULT_CERTIFICATE_NAME: ${{ steps.signing_mode.outputs.azure_vault == 'true' && secrets.AZURE_KEY_VAULT_CERTIFICATE_NAME || '' }}
@@ -4451,7 +4743,7 @@ jobs:
               -p:ProductArchitecture=${{ matrix.arch }} `
               ${{ github.workspace }}/SourceCache/swift-installer-scripts/platforms/Windows/ide/noasserts/ide.noasserts.wixproj
 
-      - if: ${{ inputs.create_release }}
+      - if: ${{ inputs.create_release && !matrix.instrumented }}
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
@@ -4467,7 +4759,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           if-no-files-found: error
-          name: Windows-${{ matrix.arch }}-cli-asserts-msi
+          name: Windows-${{ matrix.arch }}-cli-asserts-msi${{ matrix.instrumented && '-instrumented' || '' }}
           path: |
             ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}/cli.asserts.msi
             ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}/cli.asserts.cab
@@ -4475,12 +4767,13 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           if-no-files-found: error
-          name: Windows-${{ matrix.arch }}-cli-noasserts-msi
+          name: Windows-${{ matrix.arch }}-cli-noasserts-msi${{ matrix.instrumented && '-instrumented' || '' }}
           path: |
             ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}/cli.noasserts.msi
             ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}/cli.noasserts.cab
 
-      - uses: actions/upload-artifact@v4
+      - if: ${{ !matrix.instrumented }}
+        uses: actions/upload-artifact@v4
         with:
           if-no-files-found: error
           name: Windows-${{ matrix.arch }}-ide-asserts-msi
@@ -4488,13 +4781,29 @@ jobs:
             ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}/ide.asserts.msi
             ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}/ide.asserts.cab
 
-      - uses: actions/upload-artifact@v4
+      - if: ${{ !matrix.instrumented }}
+        uses: actions/upload-artifact@v4
         with:
           if-no-files-found: error
           name: Windows-${{ matrix.arch }}-ide-noasserts-msi
           path: |
             ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}/ide.noasserts.msi
             ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}/ide.noasserts.cab
+
+  package_developer_tools_instrumented:
+    needs: [context, windows_signing_context, stage2-compiler, stage2-compiler-instrumented, devtools]
+    name: Package Developer Tools (${{ matrix.arch }}) (instrumented)
+    runs-on: ${{ needs.context.outputs.default_build_runner }}
+    continue-on-error: true
+    env:
+      WINDOWS_SXS_PUBLIC_KEY_TOKEN: ${{ needs.windows_signing_context.outputs.public_key_token }}
+
+    strategy:
+      fail-fast: false
+
+      matrix: ${{ fromJSON(needs.context.outputs.instrumented_host_matrix) }}
+
+    steps: *package_developer_tools-steps
 
   package_debugging_tools:
     needs: [context, windows_signing_context, stage2-compiler, debugging_tools]
@@ -6132,6 +6441,195 @@ jobs:
             --endpoint-url "${env:R2_ENDPOINT_URL}" `
             --no-progress `
             --acl private
+
+  # The installers of the instrumented compilers: offline only, never
+  # released, and without the Android SDK, to keep them small. Only the bld
+  # and cli packages are instrumented; the others are the released ones.
+  installer_instrumented:
+    needs: [context, package_build_tools_instrumented, package_developer_tools_instrumented, package_developer_tools, package_debugging_tools, package_runtimes, package_windows_platform, package_python, package_resources]
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: ${{ needs.context.outputs.default_build_runner }}
+    continue-on-error: true
+
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.context.outputs.host_matrix) }}
+
+    steps:
+      - name: Select signing mode
+        id: signing_mode
+        if: fromJSON(needs.context.outputs.signed)
+        env:
+          AZURE_KEY_VAULT_URI: ${{ secrets.AZURE_KEY_VAULT_URI }}
+        run: |
+          if ($env:AZURE_KEY_VAULT_URI) {
+            echo "azure_vault=true" >> $env:GITHUB_OUTPUT
+          } else {
+            echo "azure_vault=false" >> $env:GITHUB_OUTPUT
+          }
+
+      - uses: actions/checkout@v4.2.2
+        with:
+          ref: ${{ needs.context.outputs.ci_build_revision }}
+          path: ${{ github.workspace }}/SourceCache/ci-build
+          show-progress: false
+
+      - uses: ./SourceCache/ci-build/.github/actions/setup-build
+        with:
+          setup-vs-dev-env: true
+          host-arch: ${{ matrix.arch }}
+          swift-version: ${{ env.PINNED_BOOTSTRAP_TOOLCHAIN_VERSION }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: Windows-${{ matrix.arch }}-bld-asserts-msi-instrumented
+          path: ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: Windows-${{ matrix.arch }}-bld-noasserts-msi-instrumented
+          path: ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: Windows-${{ matrix.arch }}-cli-asserts-msi-instrumented
+          path: ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: Windows-${{ matrix.arch }}-cli-noasserts-msi-instrumented
+          path: ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: Windows-${{ matrix.arch }}-dbg-asserts-msi
+          path: ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: Windows-${{ matrix.arch }}-dbg-noasserts-msi
+          path: ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: Windows-${{ matrix.arch }}-ide-asserts-msi
+          path: ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: Windows-${{ matrix.arch }}-ide-noasserts-msi
+          path: ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: Windows-${{ matrix.arch }}-prt-asserts-msi
+          path: ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: Windows-${{ matrix.arch }}-prt-noasserts-msi
+          path: ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: Windows-${{ matrix.arch }}-python-msi
+          path: ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: Windows-res-msi
+          path: ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: Windows-${{ matrix.arch }}-rtl-msi
+          path: ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: Windows-platform-msi
+          path: ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}
+
+      - uses: actions/checkout@v4.2.2
+        with:
+          repository: swiftlang/swift-installer-scripts
+          ref: ${{ needs.context.outputs.swift_installer_scripts_revision }}
+          path: ${{ github.workspace }}/SourceCache/swift-installer-scripts
+          show-progress: false
+
+      - run: |
+          $CertificatePath = Join-Path -Path ${env:RUNNER_TEMP} -ChildPath CodeSign.b64
+          $PFXPath = Join-Path -Path ${env:RUNNER_TEMP} -ChildPath CodeSign.pfx
+          Set-Content -Path $CertificatePath -Value '${{ secrets.CERTIFICATE }}'
+          certutil -decode $CertificatePath $PFXPath
+          Echo CERTIFICATE=$PFXPath | Out-File -FilePath ${env:GITHUB_ENV} -Encoding utf8 -Append
+        if: fromJSON(needs.context.outputs.signed) && steps.signing_mode.outputs.azure_vault == 'false'
+
+      - name: Install AzureSignTool
+        if: fromJSON(needs.context.outputs.signed) && steps.signing_mode.outputs.azure_vault == 'true'
+        run: |
+          dotnet tool install AzureSignTool --version ${{ env.AZURE_SIGN_TOOL_VERSION }} --tool-path "${env:RUNNER_TEMP}\AzureSignTool" --add-source "https://api.nuget.org/v3/index.json"
+          dotnet tool list --tool-path "${env:RUNNER_TEMP}\AzureSignTool"
+
+      - name: Authenticate with Azure
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_SP_CREDENTIALS }}
+        if: fromJSON(needs.context.outputs.signed) && steps.signing_mode.outputs.azure_vault == 'true'
+
+      # The installer bundle needs the shared project for localization strings,
+      # but it won't build the dependency on its own due to -p:BuildProjectReferences=false.
+      - name: Build shared project
+        env:
+          AZURE_KEY_VAULT_URI: ${{ steps.signing_mode.outputs.azure_vault == 'true' && secrets.AZURE_KEY_VAULT_URI || '' }}
+          AZURE_KEY_VAULT_CERTIFICATE_NAME: ${{ steps.signing_mode.outputs.azure_vault == 'true' && secrets.AZURE_KEY_VAULT_CERTIFICATE_NAME || '' }}
+          AZURE_VAULT_SIGN_COMMAND: ${{ steps.signing_mode.outputs.azure_vault == 'true' && '"%RUNNER_TEMP%\AzureSignTool\AzureSignTool.exe" sign --azure-key-vault-url "%AZURE_KEY_VAULT_URI%" --azure-key-vault-managed-identity --azure-key-vault-certificate "%AZURE_KEY_VAULT_CERTIFICATE_NAME%" --file-digest sha256 --timestamp-rfc3161 "http://timestamp.digicert.com" --timestamp-digest sha256 --verbose' || '' }}
+        run: |
+          msbuild -nologo -restore -maxCpuCount `
+              -p:BaseOutputPath=${{ github.workspace }}\BinaryCache\installer\ `
+              -p:Configuration=Release `
+              -p:SignOutput=${{ fromJSON(needs.context.outputs.signed) }} `
+              -p:SignCommand="${env:AZURE_VAULT_SIGN_COMMAND}" `
+              -p:CERTIFICATE=${env:CERTIFICATE} `
+              -p:PASSPHRASE=${{ secrets.PASSPHRASE }} `
+              -p:ProductArchitecture=${{ matrix.arch }} `
+              -p:ProductVersion=${{ needs.context.outputs.swift_version }}-${{ needs.context.outputs.swift_tag }} `
+              ${{ github.workspace }}/SourceCache/swift-installer-scripts/platforms/Windows/shared/shared.wixproj
+
+      - name: Build BAF project
+        run: |
+          msbuild -nologo -restore -maxCpuCount `
+              -p:BaseOutputPath=${{ github.workspace }}\BinaryCache\installer\ `
+              -p:Configuration=Release `
+              -p:ProductArchitecture=${{ matrix.arch }} `
+              -p:ProductVersion=${{ needs.context.outputs.swift_version }}-${{ needs.context.outputs.swift_tag }} `
+              ${{ github.workspace }}/SourceCache/swift-installer-scripts/platforms/Windows/bundle/baf/baf.vcxproj
+
+      - name: Build installer bundle (offline)
+        env:
+          AZURE_KEY_VAULT_URI: ${{ steps.signing_mode.outputs.azure_vault == 'true' && secrets.AZURE_KEY_VAULT_URI || '' }}
+          AZURE_KEY_VAULT_CERTIFICATE_NAME: ${{ steps.signing_mode.outputs.azure_vault == 'true' && secrets.AZURE_KEY_VAULT_CERTIFICATE_NAME || '' }}
+          AZURE_VAULT_SIGN_COMMAND: ${{ steps.signing_mode.outputs.azure_vault == 'true' && '"%RUNNER_TEMP%\AzureSignTool\AzureSignTool.exe" sign --azure-key-vault-url "%AZURE_KEY_VAULT_URI%" --azure-key-vault-managed-identity --azure-key-vault-certificate "%AZURE_KEY_VAULT_CERTIFICATE_NAME%" --file-digest sha256 --timestamp-rfc3161 "http://timestamp.digicert.com" --timestamp-digest sha256 --verbose' || '' }}
+        run: |
+          msbuild -nologo -restore -maxCpuCount `
+              -p:BaseOutputPath=${{ github.workspace }}\BinaryCache\installer\ `
+              -p:Configuration=Release `
+              -p:BuildProjectReferences=false `
+              -p:SignOutput=${{ fromJSON(needs.context.outputs.signed) }} `
+              -p:SignCommand="${env:AZURE_VAULT_SIGN_COMMAND}" `
+              -p:CERTIFICATE=${env:CERTIFICATE} `
+              -p:PASSPHRASE=${{ secrets.PASSPHRASE }} `
+              -p:BundleFlavor=offline `
+              -p:Platforms=windows `
+              -p:WindowsArchitectures="`"aarch64;i686;x86_64`"" `
+              -p:ProductArchitecture=${{ matrix.arch }} `
+              -p:ProductVersion=${{ needs.context.outputs.swift_version }}-${{ needs.context.outputs.swift_tag }} `
+              -p:PythonVersion=${{ needs.context.outputs.python_version }} `
+              -p:ToolchainVariants="`"asserts;noasserts`"" `
+              ${{ github.workspace }}/SourceCache/swift-installer-scripts/platforms/Windows/bundle/installer.wixproj
+
+      # The name ends in the Swift version, so that the newest instrumented
+      # installer of a version can be asked for by name.
+      - name: Upload installer (offline)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Windows-${{ matrix.arch }}-installer-offline-instrumented-${{ needs.context.outputs.swift_version }}
+          path: ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}/installer.exe
 
   smoke_test:
     needs: [context, installer]
