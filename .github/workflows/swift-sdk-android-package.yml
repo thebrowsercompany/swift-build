@@ -16,8 +16,6 @@ on:
         required: true
       PASSPHRASE:
         required: true
-      AZURE_SP_CREDENTIALS:
-        required: false
       AZURE_KEY_VAULT_URI:
         required: false
       AZURE_KEY_VAULT_CERTIFICATE_NAME:
@@ -44,6 +42,7 @@ jobs:
       libxml2_version: ${{ fromJSON(inputs.context).libxml2_version }}
       release: ${{ fromJSON(inputs.context).release }}
       signed: ${{ fromJSON(inputs.context).signed }}
+      signing_environment: ${{ fromJSON(inputs.context).signing_environment }}
       swift_installer_scripts_revision: ${{ fromJSON(inputs.context).swift_installer_scripts_revision }}
       swift_version: ${{ fromJSON(inputs.context).swift_version }}
       zlib_version: ${{ fromJSON(inputs.context).zlib_version }}
@@ -54,6 +53,7 @@ jobs:
         run: $env:CONTEXT | ConvertFrom-Json | ConvertTo-Json -Depth 4
 
   package_android_platform:
+    environment: ${{ needs.context.outputs.signing_environment }}
     name: Package Android SDK & Runtime
     needs: [context]
     runs-on: ${{ needs.context.outputs.default_build_runner }}
@@ -150,9 +150,11 @@ jobs:
           dotnet tool install AzureSignTool --version ${{ env.AZURE_SIGN_TOOL_VERSION }} --tool-path "${env:RUNNER_TEMP}\AzureSignTool" --add-source "https://api.nuget.org/v3/index.json"
           dotnet tool list --tool-path "${env:RUNNER_TEMP}\AzureSignTool"
 
-      - uses: azure/login@v2
+      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
         with:
-          creds: ${{ secrets.AZURE_SP_CREDENTIALS }}
+          client-id: ${{ vars.AZURE_SIGNING_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
         if: fromJSON(needs.context.outputs.signed) && steps.signing_mode.outputs.azure_vault == 'true'
 
       - name: Package SDK
