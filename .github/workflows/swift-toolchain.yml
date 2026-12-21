@@ -1384,6 +1384,8 @@ jobs:
               'CLANG_TABLEGEN' = "${{ github.workspace }}/BinaryCache/BuildTools/bin/clang-tblgen.exe";
               'CLANG_TIDY_CONFUSABLE_CHARS_GEN' = "${{ github.workspace }}/BinaryCache/BuildTools/bin/clang-tidy-confusable-chars-gen.exe";
               'CMAKE_STATIC_LIBRARY_PREFIX_Swift' = "lib";
+              # TODO: Remove `-disable-round-trip-debug-types` once the issue with it is fixed.
+              'CMAKE_Swift_FLAGS' = @("-Xfrontend", "-disable-round-trip-debug-types");
               'LibXml2_DIR' = "${{ github.workspace }}/BinaryCache/Library/bootstrap-libxml2-${{ needs.context.outputs.libxml2_version }}/usr/lib/cmake/libxml2-${{ needs.context.outputs.libxml2_version }}";
               'LLVM_CONFIG_PATH' = "${{ github.workspace }}/BinaryCache/BuildTools/bin/llvm-config.exe";
               'LLVM_ENABLE_ASSERTIONS' = "YES";
@@ -2137,7 +2139,8 @@ jobs:
           $Defines = @(
             "'CMAKE_C_FLAGS' = $(Format-Flags $CFlags);"
             "'CMAKE_CXX_FLAGS' = $(Format-Flags $CFlags);"
-            "'CMAKE_Swift_FLAGS' = $(Format-Flags $SwiftFlags);"
+            # TODO: Remove `-disable-round-trip-debug-types` once the issue with it is fixed.
+            "'CMAKE_Swift_FLAGS' = $(Format-Flags ($SwiftFlags + @('-Xfrontend', '-disable-round-trip-debug-types')));"
             # The compiler's own Swift modules are compiled by a custom command
             # which takes its flags from here, not from CMAKE_Swift_FLAGS.
             "'SWIFT_COMPILER_SOURCES_SDK_FLAGS' = '$($SwiftFlags -join ";")';"
@@ -2234,7 +2237,8 @@ jobs:
               'LLVM_PARALLEL_LINK_JOBS' = "${{ steps.setup-context.outputs.link-jobs }}";
               'SWIFT_PARALLEL_LINK_JOBS' = "${{ steps.setup-context.outputs.link-jobs }}";
 
-              ${{ steps.pgo.outputs.defines }}
+              # TODO: Remove `-disable-round-trip-debug-types` once the issue with it is fixed.
+              ${{ steps.pgo.outputs.defines || '''CMAKE_Swift_FLAGS'' = @("-Xfrontend", "-disable-round-trip-debug-types");' }}
             }
 
       - name: Install Stage2 Compiler Distribution
@@ -7185,7 +7189,8 @@ jobs:
               'SWIFT_PARALLEL_LINK_JOBS' = "${{ steps.setup-context.outputs.link-jobs }}";
               'CMAKE_C_FLAGS' = "${{ !inputs.use_host_toolchain && '-fuse-ld=lld' || '' }}";
               'CMAKE_CXX_FLAGS' = "${{ !inputs.use_host_toolchain && '-fuse-ld=lld' || '' }}";
-              'CMAKE_Swift_FLAGS' = "${{ !inputs.use_host_toolchain && '-use-ld=lld' || '' }}";
+              # TODO: Remove `-disable-round-trip-debug-types` once the issue with it is fixed.
+              'CMAKE_Swift_FLAGS' = @("${{ !inputs.use_host_toolchain && '-use-ld=lld' || '' }}", "-Xfrontend", "-disable-round-trip-debug-types");
             }
 
       - name: Test Compiler
