@@ -279,7 +279,6 @@ jobs:
       # The SDK sub-workflows read `create_release` as `release` from the
       # context blob.
       release: ${{ inputs.create_release }}
-      signing_environment: ${{ steps.signing.outputs.environment }}
       signed: ${{ steps.context.outputs.signed }}
       swift_version: ${{ steps.context.outputs.swift_version }}
       swift_tag: ${{ steps.context.outputs.swift_tag }}
@@ -294,24 +293,6 @@ jobs:
       instrumented_host_matrix: ${{ steps.setup-matrix.outputs.instrumented_host_matrix }}
       instrumented_compilers_matrix: ${{ steps.setup-matrix.outputs.instrumented_compilers_matrix }}
     steps:
-      - name: Select signing environment
-        id: signing
-        if: github.event_name == 'schedule' || inputs.signed
-        shell: bash
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" != schedule && "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
-            echo "::error::Signing requires a scheduled or manually dispatched build."
-            exit 1
-          fi
-          if [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" =~ ^refs/heads/release/[^/]+$ ]]; then
-            echo 'environment=swift-signing' >> "$GITHUB_OUTPUT"
-          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" =~ ^refs/heads/[0-9]{8}\.[0-9]+[b-z]$ ]]; then
-            echo 'environment=swift-signing-hotfix' >> "$GITHUB_OUTPUT"
-          else
-            echo "::error::Signing requires main, a release branch or a hotfix branch."
-            exit 1
-          fi
-
       - name: Validate PGO variables
         if: vars.PGO_PROFILE_URI != ''
         shell: bash
@@ -606,7 +587,6 @@ jobs:
           } >> "${GITHUB_OUTPUT}"
 
   windows_signing_context:
-    environment: ${{ needs.context.outputs.signing_environment }}
     name: Windows Signing Context
     needs: [context]
     runs-on: ${{ needs.context.outputs.default_build_runner }}
@@ -639,7 +619,8 @@ jobs:
         with:
           setup-vs-dev-env: true
 
-      - if: fromJSON(needs.context.outputs.signed) && steps.signing_mode.outputs.azure_vault == 'true'
+      - &azure-signing-login
+        if: fromJSON(needs.context.outputs.signed) && steps.signing_mode.outputs.azure_vault == 'true'
         uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
         with:
           client-id: ${{ vars.AZURE_SIGNING_CLIENT_ID }}
@@ -4010,7 +3991,6 @@ jobs:
           path: ${{ github.workspace }}/BuildRoot/Library
 
   package_build_tools:
-    environment: ${{ needs.context.outputs.signing_environment }}
     needs: [context, windows_signing_context, stage2-compiler, macros, devtools, windows_sdk]
     name: Package Build Tools (${{ matrix.variant.name }}) (${{ matrix.host.arch }})
     runs-on: ${{ needs.context.outputs.default_build_runner }}
@@ -4155,12 +4135,7 @@ jobs:
           certutil.exe -decode $CertificatePath $PFXPath
           Write-Output CERTIFICATE=$PFXPath | Out-File -FilePath ${env:GITHUB_ENV} -Encoding utf8 -Append
 
-      - if: fromJSON(needs.context.outputs.signed) && steps.signing_mode.outputs.azure_vault == 'true'
-        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
-        with:
-          client-id: ${{ vars.AZURE_SIGNING_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - *azure-signing-login
 
       - uses: actions/checkout@v4.2.2
         with:
@@ -4401,7 +4376,6 @@ jobs:
             ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.host.arch }}/bld.${{ matrix.variant.package }}.cab
 
   package_build_tools_instrumented:
-    environment: ${{ needs.context.outputs.signing_environment }}
     needs: [context, windows_signing_context, stage2-compiler, stage2-compiler-instrumented, macros, devtools, windows_sdk]
     name: Package Build Tools (${{ matrix.variant.name }}) (${{ matrix.host.arch }}) (instrumented)
     runs-on: ${{ needs.context.outputs.default_build_runner }}
@@ -4425,7 +4399,6 @@ jobs:
     steps: *package_build_tools-steps
 
   package_developer_tools:
-    environment: ${{ needs.context.outputs.signing_environment }}
     needs: [context, windows_signing_context, stage2-compiler, devtools]
     name: Package Developer Tools (${{ matrix.arch }})
     runs-on: ${{ needs.context.outputs.default_build_runner }}
@@ -4528,12 +4501,7 @@ jobs:
           certutil.exe -decode $CertificatePath $PFXPath
           Write-Output CERTIFICATE=$PFXPath | Out-File -FilePath ${env:GITHUB_ENV} -Encoding utf8 -Append
 
-      - if: fromJSON(needs.context.outputs.signed) && steps.signing_mode.outputs.azure_vault == 'true'
-        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
-        with:
-          client-id: ${{ vars.AZURE_SIGNING_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - *azure-signing-login
 
       - name: Complete NoAsserts layout
         run: |
@@ -4818,7 +4786,6 @@ jobs:
             ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}/ide.noasserts.cab
 
   package_developer_tools_instrumented:
-    environment: ${{ needs.context.outputs.signing_environment }}
     needs: [context, windows_signing_context, stage2-compiler, stage2-compiler-instrumented, devtools]
     name: Package Developer Tools (${{ matrix.arch }}) (instrumented)
     runs-on: ${{ needs.context.outputs.default_build_runner }}
@@ -4834,7 +4801,6 @@ jobs:
     steps: *package_developer_tools-steps
 
   package_debugging_tools:
-    environment: ${{ needs.context.outputs.signing_environment }}
     needs: [context, windows_signing_context, stage2-compiler, debugging_tools]
     name: Package Debugging Tools (${{ matrix.arch }})
     runs-on: ${{ needs.context.outputs.default_build_runner }}
@@ -4904,12 +4870,7 @@ jobs:
           certutil.exe -decode $CertificatePath $PFXPath
           Write-Output CERTIFICATE=$PFXPath | Out-File -FilePath ${env:GITHUB_ENV} -Encoding utf8 -Append
 
-      - if: fromJSON(needs.context.outputs.signed) && steps.signing_mode.outputs.azure_vault == 'true'
-        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
-        with:
-          client-id: ${{ vars.AZURE_SIGNING_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - *azure-signing-login
 
       - name: Complete NoAsserts layout
         run: |
@@ -5122,7 +5083,6 @@ jobs:
             ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}/dbg.noasserts.cab
 
   package_runtimes:
-    environment: ${{ needs.context.outputs.signing_environment }}
     needs: [context, windows_signing_context, windows_sdk]
     name: Package Runtimes (${{ matrix.arch }})
     runs-on: ${{ needs.context.outputs.default_build_runner }}
@@ -5192,12 +5152,7 @@ jobs:
           certutil.exe -decode $CertificatePath $PFXPath
           Write-Output CERTIFICATE=$PFXPath | Out-File -FilePath ${env:GITHUB_ENV} -Encoding utf8 -Append
 
-      - if: fromJSON(needs.context.outputs.signed) && steps.signing_mode.outputs.azure_vault == 'true'
-        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
-        with:
-          client-id: ${{ vars.AZURE_SIGNING_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - *azure-signing-login
 
       - name: Stage runtime assemblies
         run: |
@@ -5509,7 +5464,6 @@ jobs:
             ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}/rtl.${{ matrix.arch }}.cab
 
   package_windows_platform:
-    environment: ${{ needs.context.outputs.signing_environment }}
     name: Package Windows SDK & Runtime
     needs: [context, windows_signing_context, windows_sdk]
     runs-on: ${{ needs.context.outputs.default_build_runner }}
@@ -5723,12 +5677,7 @@ jobs:
           Write-Output CERTIFICATE=$PFXPath | Out-File -FilePath ${env:GITHUB_ENV} -Encoding utf8 -Append
         if: fromJSON(needs.context.outputs.signed) && steps.signing_mode.outputs.azure_vault == 'false'
 
-      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
-        with:
-          client-id: ${{ vars.AZURE_SIGNING_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-        if: fromJSON(needs.context.outputs.signed) && steps.signing_mode.outputs.azure_vault == 'true'
+      - *azure-signing-login
 
       - run: |
           $SDKRoot = "${{ github.workspace }}/BuildRoot/Library/Developer/Platforms/Windows.platform/Developer/SDKs/Windows.sdk"
@@ -5972,7 +5921,6 @@ jobs:
             ${{ github.workspace }}/BinaryCache/installer/Release/x86/rtl.static.shared.x86.msm
 
   package_python:
-    environment: ${{ needs.context.outputs.signing_environment }}
     name: Package Embedded Python runtime
     needs: [context]
     runs-on: ${{ needs.context.outputs.default_build_runner }}
@@ -6025,12 +5973,7 @@ jobs:
           dotnet tool install AzureSignTool --version ${{ env.AZURE_SIGN_TOOL_VERSION }} --tool-path "${env:RUNNER_TEMP}\AzureSignTool" --add-source "https://api.nuget.org/v3/index.json"
           dotnet tool list --tool-path "${env:RUNNER_TEMP}\AzureSignTool"
 
-      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
-        with:
-          client-id: ${{ vars.AZURE_SIGNING_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-        if: fromJSON(needs.context.outputs.signed) && steps.signing_mode.outputs.azure_vault == 'true'
+      - *azure-signing-login
 
       - name: Download and expand Python
         env:
@@ -6102,7 +6045,6 @@ jobs:
             ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}/python.cab
 
   package_resources:
-    environment: ${{ needs.context.outputs.signing_environment }}
     name: Package Resources
     needs: [context]
     runs-on: ${{ needs.context.outputs.default_build_runner }}
@@ -6151,12 +6093,7 @@ jobs:
           dotnet tool install AzureSignTool --version ${{ env.AZURE_SIGN_TOOL_VERSION }} --tool-path "${env:RUNNER_TEMP}\AzureSignTool" --add-source "https://api.nuget.org/v3/index.json"
           dotnet tool list --tool-path "${env:RUNNER_TEMP}\AzureSignTool"
 
-      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
-        with:
-          client-id: ${{ vars.AZURE_SIGNING_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-        if: fromJSON(needs.context.outputs.signed) && steps.signing_mode.outputs.azure_vault == 'true'
+      - *azure-signing-login
 
       - name: Package Resources
         env:
@@ -6190,7 +6127,6 @@ jobs:
             ${{ github.workspace }}/BinaryCache/installer/Release/${{ needs.context.outputs.build_arch }}/res.cab
 
   installer:
-    environment: ${{ needs.context.outputs.signing_environment }}
     needs: [context, package_build_tools, package_developer_tools, package_debugging_tools, package_runtimes, package_windows_platform, android_gate, package_python, package_resources]
     runs-on: ${{ needs.context.outputs.default_build_runner }}
 
@@ -6321,13 +6257,7 @@ jobs:
           dotnet tool install AzureSignTool --version ${{ env.AZURE_SIGN_TOOL_VERSION }} --tool-path "${env:RUNNER_TEMP}\AzureSignTool" --add-source "https://api.nuget.org/v3/index.json"
           dotnet tool list --tool-path "${env:RUNNER_TEMP}\AzureSignTool"
 
-      - name: Authenticate with Azure
-        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
-        with:
-          client-id: ${{ vars.AZURE_SIGNING_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-        if: fromJSON(needs.context.outputs.signed) && steps.signing_mode.outputs.azure_vault == 'true'
+      - *azure-signing-login
 
       # The installer bundle needs the shared project for localization strings,
       # but it won't build the dependency on its own due to -p:BuildProjectReferences=false.
@@ -6492,7 +6422,6 @@ jobs:
   # released, and without the Android SDK, to keep them small. Only the bld
   # and cli packages are instrumented; the others are the released ones.
   installer_instrumented:
-    environment: ${{ needs.context.outputs.signing_environment }}
     needs: [context, package_build_tools_instrumented, package_developer_tools_instrumented, package_developer_tools, package_debugging_tools, package_runtimes, package_windows_platform, package_python, package_resources]
     if: ${{ !cancelled() && !failure() }}
     runs-on: ${{ needs.context.outputs.default_build_runner }}
@@ -6613,13 +6542,7 @@ jobs:
           dotnet tool install AzureSignTool --version ${{ env.AZURE_SIGN_TOOL_VERSION }} --tool-path "${env:RUNNER_TEMP}\AzureSignTool" --add-source "https://api.nuget.org/v3/index.json"
           dotnet tool list --tool-path "${env:RUNNER_TEMP}\AzureSignTool"
 
-      - name: Authenticate with Azure
-        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
-        with:
-          client-id: ${{ vars.AZURE_SIGNING_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-        if: fromJSON(needs.context.outputs.signed) && steps.signing_mode.outputs.azure_vault == 'true'
+      - *azure-signing-login
 
       # The installer bundle needs the shared project for localization strings,
       # but it won't build the dependency on its own due to -p:BuildProjectReferences=false.
