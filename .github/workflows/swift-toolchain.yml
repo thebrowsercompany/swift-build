@@ -279,6 +279,7 @@ jobs:
       # The SDK sub-workflows read `create_release` as `release` from the
       # context blob.
       release: ${{ inputs.create_release }}
+      signing_environment: ${{ steps.signing.outputs.environment }}
       signed: ${{ steps.context.outputs.signed }}
       swift_version: ${{ steps.context.outputs.swift_version }}
       swift_tag: ${{ steps.context.outputs.swift_tag }}
@@ -293,6 +294,24 @@ jobs:
       instrumented_host_matrix: ${{ steps.setup-matrix.outputs.instrumented_host_matrix }}
       instrumented_compilers_matrix: ${{ steps.setup-matrix.outputs.instrumented_compilers_matrix }}
     steps:
+      - name: Select signing environment
+        id: signing
+        if: github.event_name == 'schedule' || inputs.signed
+        shell: bash
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != schedule && "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
+            echo "::error::Signing requires a scheduled or manually dispatched build."
+            exit 1
+          fi
+          if [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" =~ ^refs/heads/release/[^/]+$ ]]; then
+            echo 'environment=swift-signing' >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" =~ ^refs/heads/[0-9]{8}\.[0-9]+[b-z]$ ]]; then
+            echo 'environment=swift-signing-hotfix' >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Signing requires main, a release branch or a hotfix branch."
+            exit 1
+          fi
+
       - name: Validate PGO variables
         if: vars.PGO_PROFILE_URI != ''
         shell: bash
@@ -587,6 +606,7 @@ jobs:
           } >> "${GITHUB_OUTPUT}"
 
   windows_signing_context:
+    environment: ${{ needs.context.outputs.signing_environment }}
     name: Windows Signing Context
     needs: [context]
     runs-on: ${{ needs.context.outputs.default_build_runner }}
@@ -3991,6 +4011,7 @@ jobs:
           path: ${{ github.workspace }}/BuildRoot/Library
 
   package_build_tools:
+    environment: ${{ needs.context.outputs.signing_environment }}
     needs: [context, windows_signing_context, stage2-compiler, macros, devtools, windows_sdk]
     name: Package Build Tools (${{ matrix.variant.name }}) (${{ matrix.host.arch }})
     runs-on: ${{ needs.context.outputs.default_build_runner }}
@@ -4376,6 +4397,7 @@ jobs:
             ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.host.arch }}/bld.${{ matrix.variant.package }}.cab
 
   package_build_tools_instrumented:
+    environment: ${{ needs.context.outputs.signing_environment }}
     needs: [context, windows_signing_context, stage2-compiler, stage2-compiler-instrumented, macros, devtools, windows_sdk]
     name: Package Build Tools (${{ matrix.variant.name }}) (${{ matrix.host.arch }}) (instrumented)
     runs-on: ${{ needs.context.outputs.default_build_runner }}
@@ -4399,6 +4421,7 @@ jobs:
     steps: *package_build_tools-steps
 
   package_developer_tools:
+    environment: ${{ needs.context.outputs.signing_environment }}
     needs: [context, windows_signing_context, stage2-compiler, devtools]
     name: Package Developer Tools (${{ matrix.arch }})
     runs-on: ${{ needs.context.outputs.default_build_runner }}
@@ -4786,6 +4809,7 @@ jobs:
             ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}/ide.noasserts.cab
 
   package_developer_tools_instrumented:
+    environment: ${{ needs.context.outputs.signing_environment }}
     needs: [context, windows_signing_context, stage2-compiler, stage2-compiler-instrumented, devtools]
     name: Package Developer Tools (${{ matrix.arch }}) (instrumented)
     runs-on: ${{ needs.context.outputs.default_build_runner }}
@@ -4801,6 +4825,7 @@ jobs:
     steps: *package_developer_tools-steps
 
   package_debugging_tools:
+    environment: ${{ needs.context.outputs.signing_environment }}
     needs: [context, windows_signing_context, stage2-compiler, debugging_tools]
     name: Package Debugging Tools (${{ matrix.arch }})
     runs-on: ${{ needs.context.outputs.default_build_runner }}
@@ -5083,6 +5108,7 @@ jobs:
             ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}/dbg.noasserts.cab
 
   package_runtimes:
+    environment: ${{ needs.context.outputs.signing_environment }}
     needs: [context, windows_signing_context, windows_sdk]
     name: Package Runtimes (${{ matrix.arch }})
     runs-on: ${{ needs.context.outputs.default_build_runner }}
@@ -5464,6 +5490,7 @@ jobs:
             ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}/rtl.${{ matrix.arch }}.cab
 
   package_windows_platform:
+    environment: ${{ needs.context.outputs.signing_environment }}
     name: Package Windows SDK & Runtime
     needs: [context, windows_signing_context, windows_sdk]
     runs-on: ${{ needs.context.outputs.default_build_runner }}
@@ -5921,6 +5948,7 @@ jobs:
             ${{ github.workspace }}/BinaryCache/installer/Release/x86/rtl.static.shared.x86.msm
 
   package_python:
+    environment: ${{ needs.context.outputs.signing_environment }}
     name: Package Embedded Python runtime
     needs: [context]
     runs-on: ${{ needs.context.outputs.default_build_runner }}
@@ -6045,6 +6073,7 @@ jobs:
             ${{ github.workspace }}/BinaryCache/installer/Release/${{ matrix.arch }}/python.cab
 
   package_resources:
+    environment: ${{ needs.context.outputs.signing_environment }}
     name: Package Resources
     needs: [context]
     runs-on: ${{ needs.context.outputs.default_build_runner }}
@@ -6127,6 +6156,7 @@ jobs:
             ${{ github.workspace }}/BinaryCache/installer/Release/${{ needs.context.outputs.build_arch }}/res.cab
 
   installer:
+    environment: ${{ needs.context.outputs.signing_environment }}
     needs: [context, package_build_tools, package_developer_tools, package_debugging_tools, package_runtimes, package_windows_platform, android_gate, package_python, package_resources]
     runs-on: ${{ needs.context.outputs.default_build_runner }}
 
@@ -6422,6 +6452,7 @@ jobs:
   # released, and without the Android SDK, to keep them small. Only the bld
   # and cli packages are instrumented; the others are the released ones.
   installer_instrumented:
+    environment: ${{ needs.context.outputs.signing_environment }}
     needs: [context, package_build_tools_instrumented, package_developer_tools_instrumented, package_developer_tools, package_debugging_tools, package_runtimes, package_windows_platform, package_python, package_resources]
     if: ${{ !cancelled() && !failure() }}
     runs-on: ${{ needs.context.outputs.default_build_runner }}
